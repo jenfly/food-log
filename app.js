@@ -215,8 +215,7 @@
         '<p class="menu-line" style="margin:8px 0 0">Same account as Meal Planner, Journal and Well Tended.</p>';
     }
     h += '</div><div class="menu-section"><p class="menu-title">Data</p>' +
-      '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button>' +
-      '<input type="file" id="import-file" accept=".csv,text/csv" hidden></div>';
+      '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button></div>';
     $('menu-panel').innerHTML = h;
   }
   function toggleMenu(open) {
