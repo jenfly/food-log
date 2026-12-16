@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#5F7A55">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Food Log">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>Food Log</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="app-header">
+  <h1>Food Log</h1>
+  <div class="header-menu">
+    <button class="header-menu-btn" id="menu-btn" aria-label="Menu" aria-expanded="false"><span class="sync-dot" id="sync-dot"></span>&#8943;</button>
+    <div class="header-menu-panel" id="menu-panel"></div>
+  </div>
+</header>
+<nav class="tabs" role="tablist">
+  <button class="tab active" data-tab="day" role="tab">Day</button>
+  <button class="tab" data-tab="foods" role="tab">Foods</button>
+</nav>
+<main>
+  <section class="panel active" id="panel-day"></section>
+  <section class="panel" id="panel-foods"></section>
+</main>
+<div id="sheet-root"></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="logic.js"></script>
+<script src="db.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+# Screens
+
+Three tabs cover everything: Day, Trends and Foods. Follow Meal Planner’s style: clean and compact, with no placeholder or hint text, no chevron icons, and no cards where a plain list works.
+
+## Day
+
+- Opens on today, with the calorie total at the top and entries grouped by meal slot.
+- Tap the day total or a meal’s total to see all its nutrients. Calories stay the only number in the main list.
+- If some foods have no value for a nutrient, mark that total as partial, such as “Iron 7 mg, 3 of 9 foods”. Never count a missing value as zero. Imported history has no calcium, iron or vitamin D.
+- Move between days by arrow or date picker.
+- Add opens one search list with recent and frequent foods first. Each food starts with the last quantity used and goes into the basket.
+- Swipe left on a food or a meal header to show Delete and Copy. Delete removes the food or the whole meal, with undo. Copy puts it in the basket.
+- Swiping must not interfere with vertical scrolling. Only one row stays open at a time, and tapping elsewhere closes it.
+- Delete and Copy are also in the food and meal detail views, for use with a mouse.
+- Tap an entry to see its full nutrition for the amount eaten, or to edit its quantity, slot or date.
+- Get today’s date from the phone’s local date, never `toISOString()`, which switches to tomorrow in the late afternoon.
+
+## Basket
+
+Everything being logged goes through the basket: searched foods, copied foods and meals, and saved combos. Nothing reaches the log until Log is tapped.
+
+- Each row shows the food, an editable quantity, its unit and its calories. Offer a unit picker only when the food has alternative units.
+- Calories update as quantities change, with the basket total below. Tap the total to see the other nutrients.
+- Swipe left to remove a row, or use Clear basket to empty it. Both can be undone.
+- One date and meal slot apply to the whole basket, and both can be changed. The date starts as today for copies, or as the day being viewed for new foods.
+- Copies keep their original slot. New foods use the slot they were added from, or the one closest to the current time.
+- Adding or copying more foods adds to what is already there, without changing the date or slot already set.
+- One button, such as “Log 6 foods”, saves everything at once and opens that day. Undo removes the whole batch.
+- A basket icon shows the number of items. The contents are kept on the device if the app closes, but don’t sync to other devices.
+- Copied foods use the food’s current nutrition, so a corrected food is right from then on.
+
+## Trends
+
+- Average daily calories for 7, 30 or 90 days, all time, or a custom range.
+- Count only days with entries, and show how many: “1,770 average, 79 of 79 days”.
+- Leave today out of averages, since it’s usually incomplete.
+- Weekly chart of average calories per logged day, with weeks starting on Sunday like Track’s calendar. Tap a week to list its days, then a day to open it.
+- A nutrient picker switches the average and chart from calories to protein, fiber, sodium or any other stored nutrient. It always opens on calories, and uses the same partial marking as the Day screen.
+- Leave gaps where nothing was logged; don’t plot them as zero.
+- Common combinations: foods often logged in the same meal, with a button to save one as a combo.
+
+## Foods
+
+- Searchable library with add, edit and archive. Tap a food to see its full nutrition.
+- Paste food, plus a manual form with the same fields.
+- A menu for sign-in, sync status, CSV import and export. Export gives a JSON backup of everything and a CSV of entries.

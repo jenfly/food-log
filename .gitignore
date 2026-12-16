@@ -1,0 +1,4 @@
+# Exports from Track: personal data, never commit (the repo is public)
+*.csv
+*.CSV
+node_modules/

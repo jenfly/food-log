@@ -1,0 +1,51 @@
+# CLAUDE.md
+
+Food Log: a small offline-first PWA that replaces Track as the daily food log. Vanilla JS, no build step, no npm dependencies, GitHub Pages (public repo `jenfly/food-log`). Data lives in IndexedDB on the device and syncs per row to tables in the Supabase project shared with Meal Planner, Journal and Well Tended.
+
+## The plan
+
+The build plan is split into `misc/`. Read the relevant file before changing behaviour; decisions there are settled.
+
+- `misc/plan.md`: scope, decisions, build stages and checklist
+- `misc/schema.sql`: the three tables (run once in the Supabase SQL editor)
+- `misc/data-and-sync.md`: field rules, sign-in, row sync, service worker
+- `misc/import.md`: CSV import rules and the expected numbers
+- `misc/paste-format.md`: the JSON paste format and the Claude Project instructions
+- `misc/screens.md`: Day, Basket, Trends and Foods
+
+Build one stage at a time and check it before starting the next.
+
+## Files
+
+Classic `<script>` tags, loaded in this order. No modules, no bundler.
+
+- `logic.js`: pure functions (slots, dates, nutrition maths, row shapes, pull queries). No DOM, no storage, no network. Keep calculation, date and import logic here so it's testable in Node.
+- `db.js`: IndexedDB store (`foods`, `entries`, `combos`, `outbox`, `meta`). `putLocal()` writes rows and queues them for push in one transaction.
+- `sync.js`: Google sign-in through Supabase (PKCE, session in localStorage `jenfly-supabase-auth`, shared with the sibling apps) and row sync: push the outbox (foods, then entries, then combos) as upserts, then pull changes since the last pull minus 5 minutes, keyset-paged on `updated_at, id`. Plain `fetch`, no supabase-js.
+- `app.js`: UI. Renders template strings; one delegated click handler keyed on `data-action`. Every write goes through `save()`, which calls `Sync.noteLocalChange()`. Escape user text with `esc()`.
+- `sw.js`: cache-first app shell. **Bump `VERSION` whenever a cached file changes**, and add new files to `SHELL`. It deletes only `food-log-*` caches.
+
+Rules that are easy to break:
+- Today's date comes from `Logic.localDateISO()`, never `toISOString()`.
+- Missing nutrients are `null`, never 0. Totals report how many items had a value.
+- Never hard-delete: set `deleted_at`.
+- Row IDs come from `crypto.randomUUID()` on the device (the import will use content hashes).
+- Never commit CSV exports or real food data (`*.csv` is gitignored). Test data must be invented, except tests that read the real CSV from a path outside the repo.
+
+## Running and testing
+
+```
+python3 -m http.server 8000        # then http://localhost:8000 (allowed as a sign-in redirect)
+node tests/test.js                 # logic.js
+NODE_PATH=~/.local/node_modules node tests/sync-test.js   # db.js + sync.js, fake IndexedDB + fake Supabase
+```
+
+`sync-test.js` needs `npm install --prefix ~/.local fake-indexeddb` (a dev tool, not an app dependency).
+
+## Screenshots for every UI change
+
+Show screenshots of each affected view, with realistic invented data, before calling a UI change done. `node tests/shoot.js <out-dir> 390x780 <url>...` captures pages with headless Chrome; the URL hash names the file. Seed data by serving a scratch copy of the app whose `index.html` loads a seed script before `app.js`.
+
+## Style
+
+Follow Meal Planner: clean and compact, Georgia headings, sage palette. No placeholder or hint text in inputs, no chevron icons, no cards where a plain list works.
