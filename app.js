@@ -183,6 +183,14 @@
   }
 
   /* ---------- menu + sync status ---------- */
+  // The service worker's cache name, e.g. "food-log-v4", shown at the bottom of the menu.
+  var appVersion = '';
+  if (window.caches) {
+    caches.keys().then(function (keys) {
+      appVersion = keys.filter(function (k) { return k.indexOf('food-log-') === 0; }).sort().pop() || '';
+      var el = $('app-version'); if (el) el.textContent = appVersion;
+    }).catch(function () { /* ignore */ });
+  }
   function ago(ms) {
     var s = Math.round((Date.now() - ms) / 1000);
     if (s < 60) return 'just now';
@@ -215,7 +223,8 @@
         '<p class="menu-line" style="margin:8px 0 0">Same account as Meal Planner, Journal and Well Tended.</p>';
     }
     h += '</div><div class="menu-section"><p class="menu-title">Data</p>' +
-      '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button></div>';
+      '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button></div>' +
+      '<p class="menu-line" id="app-version" style="margin:12px 0 0;font-size:11px">' + esc(appVersion) + '</p>';
     $('menu-panel').innerHTML = h;
   }
   function toggleMenu(open) {
@@ -266,7 +275,9 @@
     if (ev.target.id === 'food-search') { view.foodQuery = ev.target.value; renderFoods(true); }
   });
   document.addEventListener('change', function (ev) {
-    if (ev.target.id === 'import-file' && ev.target.files[0]) { toggleMenu(false); readImport(ev.target.files[0]); return; }
+    if (ev.target.id === 'import-file' && ev.target.files[0]) {
+      toggleMenu(false); toast('Reading ' + ev.target.files[0].name + '…'); readImport(ev.target.files[0]); return;
+    }
     if (ev.target.id === 'day-picker' && ev.target.value) { view.date = ev.target.value; renderDay(); }
   });
   document.addEventListener('submit', function (ev) {
@@ -289,6 +300,10 @@
       onPulled: function () { loadAll().then(function () { if (!$('food-form')) render(); }); }
     });
   }).catch(function (e) { toast('Could not open storage: ' + (e && e.message)); });
+
+  // Anything that goes wrong shows up instead of failing silently.
+  window.addEventListener('error', function (e) { toast('Error: ' + (e.message || 'unknown')); });
+  window.addEventListener('unhandledrejection', function (e) { toast('Error: ' + ((e.reason && e.reason.message) || e.reason)); });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js'); });
