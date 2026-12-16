@@ -182,6 +182,112 @@
     return '?' + q.join('&');
   }
 
+  /* ---------- Day screen ---------- */
+  // The slot for "now": the nearest slot to the current time of day.
+  function slotNow(d) { d = d || new Date(); return nearestSlot(d.getHours() + d.getMinutes() / 60); }
+
+  function unitsOf(food) { return [food.base_unit].concat((food.units || []).map(function (u) { return u.unit; })); }
+
+  // Amount last logged for a food, or its base amount if never logged.
+  function lastUsed(entries, food) {
+    var best = null;
+    entries.forEach(function (e) {
+      if (e.deleted_at || e.food_id !== food.id) return;
+      if (!best || e.log_date > best.log_date || (e.log_date === best.log_date && e.created_at > best.created_at)) best = e;
+    });
+    if (best && unitFactor(food, best.unit) !== null) return { qty: best.qty, unit: best.unit };
+    return { qty: food.base_qty, unit: food.base_unit };
+  }
+
+  // Foods for the Add list: recent and frequent first. Counts entries in the last 90 days, with
+  // the slot being added to counting double; ties go to the most recently logged. Foods never
+  // logged follow, by name. Archived and deleted foods are left out; `query` filters by words.
+  function rankFoods(foods, entries, opts) {
+    opts = opts || {};
+    var since = opts.today ? addDays(opts.today, -90) : '';
+    var stat = {};
+    entries.forEach(function (e) {
+      if (e.deleted_at) return;
+      var s = stat[e.food_id] || (stat[e.food_id] = { score: 0, last: '' });
+      if (e.log_date > s.last) s.last = e.log_date;
+      if (e.log_date >= since) s.score += (opts.slot && e.slot === opts.slot) ? 2 : 1;
+    });
+    var words = (opts.query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return foods.filter(function (f) {
+      if (f.deleted_at || f.archived) return false;
+      var hay = (f.name + ' ' + (f.brand || '')).toLowerCase();
+      return words.every(function (w) { return hay.indexOf(w) !== -1; });
+    }).sort(function (a, b) {
+      var sa = stat[a.id] || { score: 0, last: '' }, sb = stat[b.id] || { score: 0, last: '' };
+      if (sb.score !== sa.score) return sb.score - sa.score;
+      if (sb.last !== sa.last) return sb.last > sa.last ? 1 : -1;
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0;
+    });
+  }
+
+  // An entry with a new amount, scaled from the entry's own values (not the food's current ones,
+  // so editing an imported entry keeps its numbers consistent). Changing the unit needs the food's
+  // factors; without the food, only the quantity can change.
+  function rescaleEntry(entry, food, qty, unit) {
+    unit = unit || entry.unit;
+    var fOld = food ? unitFactor(food, entry.unit) : 1, fNew = food ? unitFactor(food, unit) : (unit === entry.unit ? 1 : null);
+    if (fOld === null || fNew === null || !(qty > 0)) return null;
+    var m = (qty * fNew) / (entry.qty * fOld);
+    var nutrients = {};
+    NUTRIENT_KEYS.forEach(function (k) { var v = entry.nutrients && entry.nutrients[k]; nutrients[k] = isNum(v) ? v * m : null; });
+    return Object.assign({}, entry, { qty: qty, unit: unit, calories: entry.calories * m, nutrients: nutrients });
+  }
+
+  /* ---------- basket ----------
+     { date, slot, items: [{ key, food_id, qty, unit }] }. Kept on the device only. Items point at
+     foods, so the food's current nutrition is used when logging. */
+  function emptyBasket() { return { date: null, slot: null, items: [] }; }
+
+  // Add items. The first add sets the date and slot: copies use today and their own slot, new
+  // foods use the day being viewed and the slot they were added from (or the one nearest now).
+  // Later adds never change them.
+  function basketAdd(basket, items, ctx) {
+    var b = { date: basket.date, slot: basket.slot, items: basket.items.slice() };
+    if (!b.items.length) {
+      b.date = ctx.kind === 'copy' ? ctx.today : (ctx.viewDate || ctx.today);
+      b.slot = ctx.slot || ctx.nowSlot;
+    }
+    items.forEach(function (it) { b.items.push({ key: it.key, food_id: it.food_id, qty: it.qty, unit: it.unit }); });
+    return b;
+  }
+
+  // Each item with its food and scaled nutrition (null when the food or unit is missing).
+  function basketLines(basket, foodsById) {
+    return basket.items.map(function (it) {
+      var food = foodsById[it.food_id];
+      return { item: it, food: food || null, scaled: food ? scaleFood(food, it.qty, it.unit) : null };
+    });
+  }
+
+  function basketToEntries(basket, foodsById, newId, now) {
+    return basket.items.map(function (it) {
+      return makeEntry(newId(), foodsById[it.food_id], it.qty, it.unit, basket.date, basket.slot, now);
+    });
+  }
+
+  /* ---------- nutrient display ---------- */
+  function fmtAmount(v, unit) {
+    if (unit === 'g') return v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v));
+    return Math.round(v).toLocaleString('en-US');
+  }
+  // Rows for a nutrition panel from sumNutrition(): { label, text, partial }.
+  // "7 mg", "7 mg, 3 of 9 foods" when partial, "No data" when no item had a value.
+  function nutrientRows(sum) {
+    return NUTRIENTS.map(function (n) {
+      var t = sum.nutrients[n.key];
+      if (!t.known) return { key: n.key, label: n.label, text: 'No data', partial: true, none: true };
+      var text = fmtAmount(t.value, n.unit) + ' ' + n.unit;
+      var partial = t.known < t.of;
+      if (partial) text += ', ' + t.known + ' of ' + t.of + (t.of === 1 ? ' food' : ' foods');
+      return { key: n.key, label: n.label, text: text, partial: partial, none: false };
+    });
+  }
+
   var api = {
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
@@ -190,6 +296,9 @@
     fmtCal: fmtCal, fmtQty: fmtQty,
     COLUMNS: COLUMNS, TABLES: TABLES, toServerRow: toServerRow, makeFood: makeFood, makeEntry: makeEntry,
     live: live, entriesForDay: entriesForDay,
+    slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, rescaleEntry: rescaleEntry,
+    emptyBasket: emptyBasket, basketAdd: basketAdd, basketLines: basketLines, basketToEntries: basketToEntries,
+    fmtAmount: fmtAmount, nutrientRows: nutrientRows,
     PULL_OVERLAP_MS: PULL_OVERLAP_MS, pullSince: pullSince, pullQuery: pullQuery
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

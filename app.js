@@ -10,6 +10,7 @@
 
   var state = { foods: [], entries: [], combos: [] };
   var view = { tab: 'day', date: L.localDateISO(), foodQuery: '', showArchived: false };
+  var basket = L.emptyBasket();
 
   var ICON = {
     left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -17,6 +18,12 @@
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>'
   };
+  function slotOptions(sel) {
+    return L.SLOTS.map(function (s) { return '<option value="' + s + '"' + (s === sel ? ' selected' : '') + '>' + L.SLOT_LABELS[s] + '</option>'; }).join('');
+  }
+  function unitOptions(food, sel) {
+    return L.unitsOf(food).map(function (u) { return '<option' + (u === sel ? ' selected' : '') + '>' + esc(u) + '</option>'; }).join('');
+  }
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
@@ -24,11 +31,18 @@
   function $(id) { return document.getElementById(id); }
   function uuid() { return crypto.randomUUID(); }
 
-  var toastTimer = null;
-  function toast(msg) {
-    var t = $('toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2600);
+  // toast(msg) or toast(msg, { label: 'Undo', fn: ... }) for a message with one action button.
+  var toastTimer = null, toastAction = null;
+  function toast(msg, action) {
+    var t = $('toast');
+    t.innerHTML = esc(msg) + (action ? '<button data-action="toast-action">' + esc(action.label) + '</button>' : '');
+    toastAction = action ? action.fn : null;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); toastAction = null; }, action ? 6000 : 2600);
   }
+  function hideToast() { clearTimeout(toastTimer); $('toast').classList.remove('show'); toastAction = null; }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
 
   /* ---------- data ---------- */
   function loadAll() {
@@ -45,34 +59,321 @@
     return store.putLocal(table, rows).then(function () { Sync.noteLocalChange(); });
   }
   function foodById(id) { return state.foods.filter(function (f) { return f.id === id; })[0]; }
+  function entryById(id) { return state.entries.filter(function (e) { return e.id === id; })[0]; }
+  function foodsById() { var m = {}; state.foods.forEach(function (f) { m[f.id] = f; }); return m; }
+  function dayEntries(date, slot) {
+    var g = L.entriesForDay(state.entries, date);
+    return slot ? g[slot] : L.SLOTS.reduce(function (a, s) { return a.concat(g[s]); }, []);
+  }
+
+  // Soft-delete entries, with undo.
+  function deleteEntries(rows, what) {
+    var now = new Date().toISOString();
+    var before = rows.map(function (e) { return Object.assign({}, e); });
+    save('entries', rows.map(function (e) { return Object.assign({}, e, { deleted_at: now }); })).then(function () {
+      render();
+      toast('Deleted ' + what, { label: 'Undo', fn: function () {
+        save('entries', before.map(function (e) { return Object.assign({}, e, { deleted_at: null }); })).then(render);
+      } });
+    });
+  }
+
+  /* ---------- basket (kept in IndexedDB meta on this device; never synced) ---------- */
+  function setBasket(b) {
+    basket = b;
+    store.setMeta('basket', basket).catch(function () { /* keeps working in memory */ });
+    var n = basket.items.length, badge = $('basket-count');
+    badge.textContent = n; badge.classList.toggle('show', n > 0);
+  }
+  function itemsFromEntries(rows) {
+    return rows.map(function (e) { return { key: uuid(), food_id: e.food_id, qty: e.qty, unit: e.unit }; });
+  }
+  function copyToBasket(rows) {
+    var wasEmpty = !basket.items.length;
+    setBasket(L.basketAdd(basket, itemsFromEntries(rows), { kind: 'copy', slot: rows[0].slot, today: L.localDateISO(), nowSlot: L.slotNow() }));
+    toast('Copied ' + plural(rows.length, 'food') + ' to the basket' + (wasEmpty ? '' : ''), { label: 'Open', fn: openBasket });
+  }
+
+  /* ---------- swipe rows ----------
+     Markup: <div class="swipe" data-swipe> <div class="swipe-actions">buttons</div>
+             <div class="swipe-content">...</div> </div>
+     touch-action: pan-y on the content leaves vertical scrolling to the browser; only a mostly
+     sideways drag opens the row. One row open at a time; a tap anywhere else closes it. */
+  function swipeRow(actions, content, cls, contentAttrs) {
+    return '<div class="swipe' + (cls ? ' ' + cls : '') + '" data-swipe><div class="swipe-actions">' + actions +
+      '</div><div class="swipe-content" ' + (contentAttrs || '') + '>' + content + '</div></div>';
+  }
+  function actBtn(cls, label, action, data) {
+    return '<button class="' + cls + '" data-action="' + action + '" ' + data + '>' + label + '</button>';
+  }
+  var openSwipe = null, drag = null, swallowClick = false;
+  function setSwipe(row, x, animate) {
+    var c = row.querySelector('.swipe-content');
+    c.classList.toggle('dragging', !animate);
+    c.style.transform = x ? 'translateX(' + x + 'px)' : '';
+  }
+  function closeSwipe() { if (openSwipe) { setSwipe(openSwipe, 0, true); openSwipe.classList.remove('open'); openSwipe = null; } }
+  document.addEventListener('pointerdown', function (ev) {
+    swallowClick = false; // a swallowed tap that turned into a scroll never clicked
+    var row = ev.target.closest('[data-swipe]');
+    if (openSwipe && row !== openSwipe && !ev.target.closest('.swipe-actions')) { closeSwipe(); swallowClick = true; return; }
+    if (!row || ev.target.closest('input, select, textarea, .swipe-actions') || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    drag = { row: row, id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, base: row === openSwipe ? -row.querySelector('.swipe-actions').offsetWidth : 0, mode: null };
+  });
+  document.addEventListener('pointermove', function (ev) {
+    if (!drag || ev.pointerId !== drag.id) return;
+    var dx = ev.clientX - drag.x0, dy = ev.clientY - drag.y0;
+    if (!drag.mode) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      drag.mode = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (drag.mode === 'y') { drag = null; return; }
+      if (openSwipe && openSwipe !== drag.row) closeSwipe();
+      try { drag.row.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+    }
+    var w = drag.row.querySelector('.swipe-actions').offsetWidth;
+    setSwipe(drag.row, Math.max(-w, Math.min(0, drag.base + dx)), false);
+  });
+  function endDrag(ev) {
+    if (!drag || ev.pointerId !== drag.id) return;
+    var d = drag; drag = null;
+    if (d.mode !== 'x') return;
+    swallowClick = true;
+    var w = d.row.querySelector('.swipe-actions').offsetWidth;
+    var x = Math.max(-w, Math.min(0, d.base + (ev.clientX - d.x0)));
+    if (x < -w / 2) { setSwipe(d.row, -w, true); d.row.classList.add('open'); openSwipe = d.row; }
+    else { setSwipe(d.row, 0, true); d.row.classList.remove('open'); if (openSwipe === d.row) openSwipe = null; }
+  }
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
 
   /* ---------- Day ---------- */
   function renderDay() {
     var today = L.localDateISO();
     var groups = L.entriesForDay(state.entries, view.date);
-    var all = [];
-    L.SLOTS.forEach(function (s) { all = all.concat(groups[s]); });
-    var total = L.sumNutrition(all).calories;
+    var all = dayEntries(view.date);
     var h = '<div class="day-nav">' +
       '<button class="icon-btn" data-action="day-prev" aria-label="Previous day">' + ICON.left + '</button>' +
       '<div class="day-title">' + esc(L.dayLabel(view.date, today)) +
       '<input type="date" id="day-picker" value="' + view.date + '" aria-label="Pick a date"></div>' +
       '<button class="icon-btn" data-action="day-next" aria-label="Next day">' + ICON.right + '</button></div>';
-    h += '<div class="day-total"><div class="num">' + L.fmtCal(total) + '</div><div class="lbl">calories</div></div>';
-    if (!all.length) h += '<div class="empty-day">Nothing logged</div>';
+    h += '<button class="day-total" data-action="day-nutrition"><div class="num">' + L.fmtCal(L.sumNutrition(all).calories) + '</div><div class="lbl">calories</div></button>';
     L.SLOTS.forEach(function (s) {
       var rows = groups[s];
-      if (!rows.length) return;
-      h += '<div class="slot"><div class="slot-head"><span class="slot-name">' + L.SLOT_LABELS[s] + '</span>' +
-        '<span class="slot-cal">' + L.fmtCal(L.sumNutrition(rows).calories) + '</span></div>';
+      var head = '<span class="slot-name">' + L.SLOT_LABELS[s] + '</span>' +
+        (rows.length ? '<button class="slot-cal-btn" data-action="meal-nutrition" data-slot="' + s + '">' + L.fmtCal(L.sumNutrition(rows).calories) + '</button>' : '') +
+        '<button class="add-btn" data-action="add-open" data-slot="' + s + '" aria-label="Add to ' + L.SLOT_LABELS[s] + '">' + ICON.plus + '</button>';
+      h += '<div class="slot' + (rows.length ? '' : ' empty') + '"><div class="slot-head">' +
+        (rows.length
+          ? swipeRow(actBtn('act-delete', 'Delete', 'meal-delete', 'data-slot="' + s + '"') + actBtn('act-copy', 'Copy', 'meal-copy', 'data-slot="' + s + '"'), head)
+          : '<div class="swipe-content">' + head + '</div>') +
+        '</div>';
       rows.forEach(function (e) {
-        h += '<div class="row"><div class="row-main"><div class="row-name">' + esc(e.food_name) + '</div>' +
+        var content = '<div class="row-main"><div class="row-name">' + esc(e.food_name) + '</div>' +
           '<div class="row-sub">' + esc(L.fmtQty(e.qty) + ' ' + e.unit) + '</div></div>' +
-          '<div class="row-cal">' + L.fmtCal(e.calories) + '</div></div>';
+          '<div class="row-cal">' + L.fmtCal(e.calories) + '</div>';
+        h += '<div class="row">' + swipeRow(actBtn('act-delete', 'Delete', 'entry-delete', 'data-id="' + esc(e.id) + '"') +
+          actBtn('act-copy', 'Copy', 'entry-copy', 'data-id="' + esc(e.id) + '"'), content, '', 'data-action="entry-open" data-id="' + esc(e.id) + '"') + '</div>';
       });
       h += '</div>';
     });
+    openSwipe = null;
     $('panel-day').innerHTML = h;
+  }
+
+  /* ---------- sheets ----------
+     One sheet at a time in #sheet-root. Opening the first one pushes a history entry so the
+     phone's back gesture closes the sheet instead of leaving the app. */
+  var sheetInHistory = false, ignorePop = false, sheetKind = null;
+  function showSheet(kind, inner, cls) {
+    sheetKind = kind; openSwipe = null;
+    $('sheet-root').innerHTML = '<div class="sheet-backdrop" data-action="sheet-close"><div class="sheet' + (cls ? ' ' + cls : '') + '">' + inner + '</div></div>';
+    if (!sheetInHistory) { sheetInHistory = true; history.pushState({ sheet: true }, ''); }
+  }
+  window.addEventListener('popstate', function () {
+    if (ignorePop) { ignorePop = false; return; }
+    if (sheetInHistory) { sheetInHistory = false; clearSheet(); }
+  });
+  function clearSheet() { $('sheet-root').innerHTML = ''; sheetKind = null; pendingImport = null; openSwipe = null; }
+
+  function nutritionPanel(items) {
+    return '<div class="nut-list">' + L.nutrientRows(L.sumNutrition(items)).map(function (r) {
+      return '<div class="nut-row' + (r.none ? ' none' : r.partial ? ' partial' : '') + '"><span>' + esc(r.label) + '</span><span class="v">' + esc(r.text) + '</span></div>';
+    }).join('') + '</div>';
+  }
+  function bigCal(n, sub) { return '<p class="big-cal">' + L.fmtCal(n) + ' <small>calories' + (sub ? ' · ' + esc(sub) : '') + '</small></p>'; }
+
+  function openDayNutrition() {
+    var items = dayEntries(view.date);
+    showSheet('nutrition', '<h2>' + esc(L.dayLabel(view.date, L.localDateISO())) + '</h2>' +
+      bigCal(L.sumNutrition(items).calories, plural(items.length, 'food')) + nutritionPanel(items) +
+      '<div class="form-actions"><button class="btn-plain" data-action="sheet-close">Close</button></div>');
+  }
+  function openMealNutrition(slot) {
+    var items = dayEntries(view.date, slot);
+    showSheet('nutrition', '<h2>' + L.SLOT_LABELS[slot] + '</h2><p class="sheet-sub">' + esc(L.dayLabel(view.date, L.localDateISO())) + '</p>' +
+      bigCal(L.sumNutrition(items).calories, plural(items.length, 'food')) + nutritionPanel(items) +
+      '<div class="form-actions"><button class="btn-plain danger" data-action="meal-delete" data-slot="' + slot + '">Delete meal</button><span class="spacer"></span>' +
+      '<button class="btn-plain" data-action="meal-copy" data-slot="' + slot + '">Copy</button>' +
+      '<button class="btn-primary" data-action="sheet-close">Done</button></div>');
+  }
+
+  /* entry detail: full nutrition for the amount eaten; edit amount, slot or date */
+  var editing = null;
+  function openEntry(id) {
+    var e = entryById(id); if (!e) return;
+    var food = foodById(e.food_id);
+    editing = { entry: e, food: food, draft: e };
+    var multi = food && L.unitsOf(food).length > 1;
+    showSheet('entry', '<h2>' + esc(e.food_name) + '</h2>' +
+      '<div class="field-row">' +
+      '<div class="field"><label for="en-qty">Amount</label><input type="number" id="en-qty" step="any" min="0" inputmode="decimal" value="' + L.fmtQty(e.qty) + '"></div>' +
+      '<div class="field"><label for="en-unit">Unit</label>' + (multi ? '<select id="en-unit">' + unitOptions(food, e.unit) + '</select>' : '<input type="text" id="en-unit" value="' + esc(e.unit) + '" disabled>') + '</div></div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label for="en-slot">Meal</label><select id="en-slot">' + slotOptions(e.slot) + '</select></div>' +
+      '<div class="field"><label for="en-date">Date</label><input type="date" id="en-date" value="' + e.log_date + '"></div></div>' +
+      '<div id="en-nut">' + bigCal(e.calories) + nutritionPanel([e]) + '</div>' +
+      '<div class="form-actions"><button class="btn-plain danger" data-action="entry-delete" data-id="' + esc(e.id) + '">Delete</button><span class="spacer"></span>' +
+      '<button class="btn-plain" data-action="entry-copy" data-id="' + esc(e.id) + '">Copy</button>' +
+      '<button class="btn-primary" data-action="entry-save">Save</button></div>');
+  }
+  function updateEntryDraft() {
+    if (!editing) return;
+    var qty = parseFloat($('en-qty').value), unit = $('en-unit').value;
+    var d = L.rescaleEntry(editing.entry, editing.food, qty, unit);
+    editing.draft = d;
+    $('en-nut').innerHTML = d ? bigCal(d.calories) + nutritionPanel([d]) : '<p class="menu-line err">Enter an amount above 0.</p>';
+  }
+  function saveEntry() {
+    var d = editing && editing.draft;
+    if (!d) { toast('Enter an amount above 0'); return; }
+    var row = Object.assign({}, d, { slot: $('en-slot').value, log_date: $('en-date').value || d.log_date });
+    var before = Object.assign({}, editing.entry);
+    save('entries', [row]).then(function () {
+      closeSheet(); render();
+      if (row.log_date !== before.log_date) toast('Moved to ' + L.dayLabel(row.log_date, L.localDateISO()), { label: 'Undo', fn: function () { save('entries', [before]).then(render); } });
+    });
+  }
+
+  /* add: one search list, recent and frequent first; tapping a food puts it in the basket */
+  var adding = null;
+  function openAdd(slot) {
+    adding = { slot: slot, query: '', added: {} };
+    showSheet('add', '<div class="sheet-head"><h2>Add to ' + esc(L.SLOT_LABELS[slot]) + '</h2></div>' +
+      '<div class="search-wrap">' + ICON.search + '<input type="search" id="add-search" aria-label="Search foods" autocomplete="off"></div>' +
+      '<div class="add-list" id="add-list"></div><div class="sheet-foot" id="add-foot"></div>', 'tall');
+    renderAddList(); renderAddFoot();
+  }
+  function renderAddList() {
+    var foods = L.rankFoods(state.foods, state.entries, { slot: adding.slot, today: L.localDateISO(), query: adding.query });
+    $('add-list').innerHTML = foods.length ? '<div class="list">' + foods.map(function (f) {
+      var last = L.lastUsed(state.entries, f), sc = L.scaleFood(f, last.qty, last.unit);
+      return '<div class="row' + (adding.added[f.id] ? ' added' : '') + '" data-action="add-food" data-id="' + esc(f.id) + '">' +
+        '<div class="row-main"><div class="row-name">' + esc(f.name) + '</div>' +
+        '<div class="row-sub">' + esc([L.fmtQty(last.qty) + ' ' + last.unit, f.brand].filter(Boolean).join(' · ')) + '</div></div>' +
+        '<div class="row-cal">' + (sc ? L.fmtCal(sc.calories) : '') + '</div></div>';
+    }).join('') + '</div>' : '<p class="basket-empty">No matching foods</p>';
+  }
+  function basketTotal() {
+    return L.basketLines(basket, foodsById()).reduce(function (s, l) { return s + (l.scaled ? l.scaled.calories : 0); }, 0);
+  }
+  function renderAddFoot() {
+    var n = basket.items.length;
+    $('add-foot').innerHTML = '<span class="grow menu-line" style="margin:0">' + (n ? plural(n, 'food') + ' · ' + L.fmtCal(basketTotal()) + ' cal' : '') + '</span>' +
+      '<button class="btn-plain" data-action="sheet-close">Close</button>' +
+      '<button class="btn-primary" data-action="basket-open"' + (n ? '' : ' disabled') + '>Basket</button>';
+  }
+  function addFood(id) {
+    var f = foodById(id); if (!f) return;
+    var last = L.lastUsed(state.entries, f);
+    setBasket(L.basketAdd(basket, [{ key: uuid(), food_id: f.id, qty: last.qty, unit: last.unit }],
+      { kind: 'new', slot: adding.slot, viewDate: view.date, today: L.localDateISO(), nowSlot: L.slotNow() }));
+    adding.added[f.id] = true;
+    var row = document.querySelector('#add-list [data-id="' + CSS.escape(id) + '"]');
+    if (row) row.classList.add('added');
+    renderAddFoot();
+  }
+
+  /* basket: one date and meal for everything; nothing is logged until Log is tapped */
+  function openBasket() {
+    adding = null;
+    hideToast();
+    var b = basket, n = b.items.length;
+    var h = '<div class="sheet-head"><h2>Basket</h2>' + (n ? '<button class="btn-plain" data-action="basket-clear">Clear basket</button>' : '') + '</div>';
+    if (!n) {
+      h += '<p class="basket-empty">The basket is empty</p><div class="form-actions"><button class="btn-plain" data-action="sheet-close">Close</button></div>';
+      showSheet('basket', h); return;
+    }
+    h += '<div class="field-row"><div class="field"><label for="bk-date">Date</label><input type="date" id="bk-date" value="' + b.date + '"></div>' +
+      '<div class="field"><label for="bk-slot">Meal</label><select id="bk-slot">' + slotOptions(b.slot) + '</select></div></div>' +
+      '<div class="basket-list" id="bk-list"></div>' +
+      '<button class="basket-total" data-action="basket-nutrition" id="bk-total"></button>' +
+      '<div class="form-actions" style="margin-top:12px"><button class="btn-plain" data-action="basket-more">Add more</button><span class="spacer"></span>' +
+      '<button class="btn-primary" data-action="basket-log" id="bk-log"></button></div>';
+    showSheet('basket', h);
+    renderBasketList();
+  }
+  function renderBasketList() {
+    var lines = L.basketLines(basket, foodsById());
+    $('bk-list').innerHTML = lines.map(function (l) {
+      var it = l.item, f = l.food;
+      var unit = f && L.unitsOf(f).length > 1
+        ? '<select data-bk-unit="' + esc(it.key) + '" aria-label="Unit">' + unitOptions(f, it.unit) + '</select>'
+        : '<span class="unit-text">' + esc(it.unit) + '</span>';
+      var content = '<div class="row-main"><div class="row-name">' + esc(f ? f.name : 'Missing food') + '</div></div>' +
+        '<div class="amount"><input type="number" step="any" min="0" inputmode="decimal" data-bk-qty="' + esc(it.key) + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' + unit + '</div>' +
+        '<div class="row-cal" data-bk-cal="' + esc(it.key) + '">' + (l.scaled ? L.fmtCal(l.scaled.calories) : '–') + '</div>';
+      return swipeRow(actBtn('act-delete', 'Remove', 'basket-remove', 'data-key="' + esc(it.key) + '"'), content, 'basket-row');
+    }).join('');
+    updateBasketTotals();
+  }
+  function updateBasketTotals() {
+    var lines = L.basketLines(basket, foodsById());
+    lines.forEach(function (l) {
+      var c = document.querySelector('[data-bk-cal="' + CSS.escape(l.item.key) + '"]');
+      if (c) c.textContent = l.scaled ? L.fmtCal(l.scaled.calories) : '–';
+    });
+    var ok = lines.every(function (l) { return l.scaled && l.item.qty > 0; });
+    $('bk-total').innerHTML = '<span>Total</span><span>' + L.fmtCal(basketTotal()) + ' cal</span>';
+    var btn = $('bk-log');
+    btn.textContent = 'Log ' + plural(lines.length, 'food');
+    btn.disabled = !ok;
+  }
+  function editBasketItem(key, patch) {
+    setBasket(Object.assign({}, basket, { items: basket.items.map(function (it) { return it.key === key ? Object.assign({}, it, patch) : it; }) }));
+    updateBasketTotals();
+  }
+  function removeBasketItem(key) {
+    var before = basket;
+    setBasket(Object.assign({}, basket, { items: basket.items.filter(function (it) { return it.key !== key; }) }));
+    if (basket.items.length) renderBasketList(); else openBasket();
+    toast('Removed', { label: 'Undo', fn: function () { setBasket(before); if (sheetKind === 'basket') openBasket(); } });
+  }
+  function clearBasket() {
+    var before = basket;
+    setBasket(L.emptyBasket());
+    closeSheet();
+    toast('Basket cleared', { label: 'Undo', fn: function () { setBasket(before); openBasket(); } });
+  }
+  function openBasketNutrition() {
+    var items = L.basketLines(basket, foodsById()).filter(function (l) { return l.scaled; }).map(function (l) { return l.scaled; });
+    showSheet('nutrition', '<h2>Basket</h2>' + bigCal(L.sumNutrition(items).calories, plural(items.length, 'food')) + nutritionPanel(items) +
+      '<div class="form-actions"><button class="btn-primary" data-action="basket-open">Back to basket</button></div>');
+  }
+  function logBasket() {
+    var b = basket;
+    var entries = L.basketToEntries(b, foodsById(), uuid);
+    save('entries', entries).then(function () {
+      setBasket(L.emptyBasket());
+      closeSheet();
+      view.date = b.date;
+      setTab('day');
+      toast('Logged ' + plural(entries.length, 'food') + ' to ' + L.SLOT_LABELS[b.slot], { label: 'Undo', fn: function () {
+        var now = new Date().toISOString();
+        save('entries', entries.map(function (e) { return Object.assign({}, e, { deleted_at: now }); })).then(function () {
+          setBasket(b); render();
+        });
+      } });
+    });
   }
 
   /* ---------- Foods ---------- */
@@ -105,7 +406,7 @@
 
   function openFoodForm(food) {
     var f = food || { name: '', brand: '', base_qty: 1, base_unit: '', calories: '' };
-    var h = '<div class="sheet-backdrop" data-action="sheet-close"><form class="sheet" id="food-form" autocomplete="off">' +
+    var h = '<form id="food-form" autocomplete="off">' +
       '<h2>' + (food ? 'Edit food' : 'New food') + '</h2>' +
       '<div class="field"><label for="ff-name">Name</label><input type="text" id="ff-name" required value="' + esc(f.name) + '"></div>' +
       '<div class="field"><label for="ff-brand">Brand</label><input type="text" id="ff-brand" value="' + esc(f.brand || '') + '"></div>' +
@@ -116,12 +417,16 @@
       '</div><div class="form-actions">' +
       (food ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button><span class="spacer"></span>' : '') +
       '<button type="button" class="btn-plain" data-action="sheet-close">Cancel</button>' +
-      '<button type="submit" class="btn-primary">Save</button></div></form></div>';
-    $('sheet-root').innerHTML = h;
+      '<button type="submit" class="btn-primary">Save</button></div></form>';
+    showSheet('food', h);
     $('food-form').dataset.id = food ? food.id : '';
     if (!food) $('ff-name').focus();
   }
-  function closeSheet() { $('sheet-root').innerHTML = ''; pendingImport = null; }
+  // Close the open sheet (and drop the history entry it added).
+  function closeSheet() {
+    clearSheet(); editing = null; adding = null;
+    if (sheetInHistory) { sheetInHistory = false; ignorePop = true; history.back(); }
+  }
 
   /* ---------- CSV import (rules in misc/import.md) ---------- */
   var pendingImport = null;
@@ -136,7 +441,7 @@
     var totals = window.Importer.dayTotals(r.newEntries), days = Object.keys(totals).length;
     var cal = Object.keys(totals).reduce(function (s, d) { return s + totals[d].calories; }, 0);
     function line(label, value) { return '<div class="row"><div class="row-name">' + label + '</div><div class="row-cal">' + value + '</div></div>'; }
-    var h = '<div class="sheet-backdrop" data-action="sheet-close"><div class="sheet"><h2>Import from Track</h2><div class="list">' +
+    var h = '<h2>Import from Track</h2><div class="list">' +
       line('New foods', r.newFoods.length.toLocaleString('en-US') + (r.skipped.foods ? ' <span class="row-sub">(' + r.skipped.foods + ' already here)</span>' : '')) +
       line('New entries', r.newEntries.length.toLocaleString('en-US') + (r.skipped.entries ? ' <span class="row-sub">(' + r.skipped.entries.toLocaleString('en-US') + ' already here)</span>' : ''));
     if (r.newEntries.length) {
@@ -152,8 +457,8 @@
     var n = r.newFoods.length + r.newEntries.length;
     h += '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn-plain" data-action="sheet-close">Cancel</button>' +
       '<button type="button" class="btn-primary" data-action="import-go"' + (n ? '' : ' disabled') + '>' +
-      (n ? 'Import' : 'Nothing new to import') + '</button></div></div></div>';
-    $('sheet-root').innerHTML = h;
+      (n ? 'Import' : 'Nothing new to import') + '</button></div>';
+    showSheet('import', h);
     pendingImport = r;
   }
   function runImport() {
@@ -246,6 +551,8 @@
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (ev) {
+    if (swallowClick) { swallowClick = false; if (!ev.target.closest('.swipe-actions')) return; }
+    if (openSwipe && !ev.target.closest('.swipe-actions')) { closeSwipe(); return; }
     var tab = ev.target.closest('.tab');
     if (tab) { setTab(tab.dataset.tab); return; }
     if (ev.target.closest('#menu-btn')) { toggleMenu(); return; }
@@ -254,7 +561,28 @@
     if (!el) return;
     var a = el.dataset.action;
     if (a === 'sheet-close') { if (el === ev.target || el.tagName === 'BUTTON') closeSheet(); return; }
+    if (a === 'toast-action') { var fn = toastAction; hideToast(); if (fn) fn(); return; }
+    closeSwipe();
     if (a === 'day-prev') { view.date = L.addDays(view.date, -1); renderDay(); }
+    else if (a === 'day-nutrition') openDayNutrition();
+    else if (a === 'meal-nutrition') openMealNutrition(el.dataset.slot);
+    else if (a === 'meal-copy') { var mc = dayEntries(view.date, el.dataset.slot); if (mc.length) { if (sheetKind) closeSheet(); copyToBasket(mc); } }
+    else if (a === 'meal-delete') {
+      var md = dayEntries(view.date, el.dataset.slot);
+      if (md.length) { if (sheetKind) closeSheet(); deleteEntries(md, L.SLOT_LABELS[el.dataset.slot].toLowerCase()); }
+    }
+    else if (a === 'entry-open') openEntry(el.dataset.id);
+    else if (a === 'entry-copy') { var ec = entryById(el.dataset.id); if (ec) { if (sheetKind) closeSheet(); copyToBasket([ec]); } }
+    else if (a === 'entry-delete') { var ed = entryById(el.dataset.id); if (ed) { if (sheetKind) closeSheet(); deleteEntries([ed], ed.food_name); } }
+    else if (a === 'entry-save') saveEntry();
+    else if (a === 'add-open') openAdd(el.dataset.slot);
+    else if (a === 'add-food') addFood(el.dataset.id);
+    else if (a === 'basket-open') openBasket();
+    else if (a === 'basket-more') openAdd(basket.slot || L.slotNow());
+    else if (a === 'basket-remove') removeBasketItem(el.dataset.key);
+    else if (a === 'basket-clear') clearBasket();
+    else if (a === 'basket-nutrition') openBasketNutrition();
+    else if (a === 'basket-log') { el.disabled = true; logBasket(); }
     else if (a === 'day-next') { view.date = L.addDays(view.date, 1); renderDay(); }
     else if (a === 'food-new') openFoodForm(null);
     else if (a === 'food-open') openFoodForm(foodById(el.dataset.id));
@@ -272,13 +600,22 @@
     else if (a === 'import-go') { el.disabled = true; runImport(); }
   });
   document.addEventListener('input', function (ev) {
-    if (ev.target.id === 'food-search') { view.foodQuery = ev.target.value; renderFoods(true); }
+    var t = ev.target;
+    if (t.id === 'food-search') { view.foodQuery = t.value; renderFoods(true); }
+    else if (t.id === 'add-search') { adding.query = t.value; renderAddList(); }
+    else if (t.id === 'en-qty') updateEntryDraft();
+    else if (t.dataset && t.dataset.bkQty) editBasketItem(t.dataset.bkQty, { qty: parseFloat(t.value) || 0 });
   });
   document.addEventListener('change', function (ev) {
     if (ev.target.id === 'import-file' && ev.target.files[0]) {
       toggleMenu(false); toast('Reading ' + ev.target.files[0].name + '…'); readImport(ev.target.files[0]); return;
     }
-    if (ev.target.id === 'day-picker' && ev.target.value) { view.date = ev.target.value; renderDay(); }
+    var t = ev.target;
+    if (t.id === 'day-picker' && t.value) { view.date = t.value; renderDay(); }
+    else if (t.id === 'en-unit') updateEntryDraft();
+    else if (t.id === 'bk-date' && t.value) setBasket(Object.assign({}, basket, { date: t.value }));
+    else if (t.id === 'bk-slot') setBasket(Object.assign({}, basket, { slot: t.value }));
+    else if (t.dataset && t.dataset.bkUnit) editBasketItem(t.dataset.bkUnit, { unit: t.value });
   });
   document.addEventListener('submit', function (ev) {
     if (ev.target.id === 'food-form') { ev.preventDefault(); submitFoodForm(ev.target); }
@@ -293,11 +630,13 @@
 
   /* ---------- start ---------- */
   loadAll().then(function () {
+    return store.getMeta('basket').then(function (b) { setBasket(b && Array.isArray(b.items) ? b : L.emptyBasket()); });
+  }).then(function () {
     render();
     return Sync.init({
       onChange: renderMenu,
       onError: toast,
-      onPulled: function () { loadAll().then(function () { if (!$('food-form')) render(); }); }
+      onPulled: function () { loadAll().then(function () { render(); if (sheetKind === 'basket') updateBasketTotals(); }); }
     });
   }).catch(function (e) { toast('Could not open storage: ' + (e && e.message)); });
 

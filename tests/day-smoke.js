@@ -1,0 +1,165 @@
+/* Day screen + basket smoke test: the real index.html and scripts in jsdom, with fake IndexedDB.
+   Run:  NODE_PATH=~/.local/node_modules node tests/day-smoke.js
+   Covers stage 3's "done when": a full day of usual foods logged from recents without typing,
+   and a past lunch copied, adjusted and logged to another day in one go. All data is invented. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path');
+const { JSDOM } = require('jsdom');
+const { indexedDB, IDBKeyRange } = require('fake-indexeddb');
+const { test, run } = require('./run.js');
+const ROOT = path.join(__dirname, '..');
+const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
+async function settle() { for (let i = 0; i < 8; i++) await tick(); }
+
+async function boot(seed) {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/<script src="[^"]+"><\/script>/g, '');
+  const dom = new JSDOM(html, { url: 'http://localhost:8000/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window;
+  Object.defineProperty(w, 'indexedDB', { value: indexedDB });
+  w.IDBKeyRange = IDBKeyRange;
+  Object.defineProperty(w, 'crypto', { value: globalThis.crypto });
+  w.CSS = { escape: (s) => String(s).replace(/["\\]/g, '\\$&') };
+  w.fetch = async () => { throw new TypeError('offline'); };
+  const load = (f) => w.eval(fs.readFileSync(path.join(ROOT, f), 'utf8'));
+  ['logic.js', 'db.js'].forEach(load);
+  w.eval('window.__store = FoodDB.createStore(indexedDB, "smoke-' + Math.random() + '")');
+  w.FoodDB.createStore = () => w.__store; // the app uses the seeded store
+  await seed(w.Logic, w.__store);
+  ['sync.js', 'importer.js', 'app.js'].forEach(load);
+  await settle();
+  const $ = (sel) => w.document.querySelector(sel);
+  const $$ = (sel) => [...w.document.querySelectorAll(sel)];
+  const click = async (el) => { assert.ok(el, 'element to click'); el.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); await settle(); };
+  const input = async (el, v, type = 'input') => { el.value = v; el.dispatchEvent(new w.Event(type, { bubbles: true })); await settle(); };
+  const entries = async () => (await w.__store.all('entries')).filter((e) => !e.deleted_at);
+  return { w, $, $$, click, input, entries, L: w.Logic };
+}
+
+// Invented history: two weeks of the same usual day.
+async function usualHistory(L, store) {
+  const today = L.localDateISO();
+  const F = {
+    bran: L.makeFood('f-bran', { name: 'Raisin bran', base_qty: 55, base_unit: 'g', calories: 190, units: [{ unit: 'cup', factor: 55 }] }),
+    milk: L.makeFood('f-milk', { name: 'Milk, 1%', base_qty: 1, base_unit: 'cup', calories: 102, nutrients: { protein_g: 8, calcium_mg: 300 } }),
+    banana: L.makeFood('f-banana', { name: 'banana', base_qty: 1, base_unit: 'medium', calories: 105, nutrients: { protein_g: 1.3 } }),
+    salad: L.makeFood('f-salad', { name: 'Kale salad kit', base_qty: 1, base_unit: 'bag', calories: 480 }),
+    falafel: L.makeFood('f-falafel', { name: 'Falafel', base_qty: 3, base_unit: 'pieces', calories: 190 }),
+    yogurt: L.makeFood('f-yogurt', { name: 'Greek yogurt', base_qty: 175, base_unit: 'g', calories: 140 }),
+    pasta: L.makeFood('f-pasta', { name: 'Pasta with sauce', base_qty: 1, base_unit: 'bowl', calories: 520 }),
+    cookie: L.makeFood('f-cookie', { name: 'sugar cookie', base_qty: 1, base_unit: 'large', calories: 220 })
+  };
+  const day = {
+    breakfast: [['bran', 55, 'g'], ['milk', 1, 'cup']], am_snack: [['banana', 1, 'medium']],
+    lunch: [['salad', 0.5, 'bag'], ['falafel', 3, 'pieces']], pm_snack: [['yogurt', 175, 'g']],
+    dinner: [['pasta', 1, 'bowl']], late_snack: [['cookie', 1, 'large']]
+  };
+  const es = [];
+  for (let d = 1; d <= 14; d++) {
+    const date = L.addDays(today, -d);
+    Object.keys(day).forEach((slot) => day[slot].forEach(([k, q, u], i) =>
+      es.push(L.makeEntry(`h${d}-${slot}-${i}`, F[k], q, u, date, slot, `2026-01-01T00:0${i}:00Z`))));
+  }
+  await store.putLocal('foods', Object.values(F));
+  await store.putLocal('entries', es);
+  return { today, F, day };
+}
+
+test('a full day of usual foods logs from recents without typing a food name', async () => {
+  let ctx;
+  const { $, $$, click, entries } = await boot(async (L, store) => { ctx = await usualHistory(L, store); });
+  for (const slot of Object.keys(ctx.day)) {
+    await click($(`[data-action="add-open"][data-slot="${slot}"]`));
+    const want = ctx.day[slot].map(([k]) => ctx.F[k].id);
+    const top = $$('#add-list [data-action="add-food"]').slice(0, want.length).map((r) => r.dataset.id);
+    assert.deepEqual(top.sort(), [...want].sort(), `${slot}: usual foods are at the top`);
+    for (const id of want) await click($(`#add-list [data-id="${id}"]`));
+    await click($('#add-foot [data-action="basket-open"]'));
+    assert.equal($('#bk-slot').value, slot);
+    assert.equal($('#bk-date').value, ctx.today);
+    await click($('#bk-log'));
+  }
+  const todays = (await entries()).filter((e) => e.log_date === ctx.today);
+  assert.equal(todays.length, 8);
+  assert.ok(todays.every((e) => ctx.day[e.slot].some(([k, q, u]) => ctx.F[k].id === e.food_id && e.qty === q && e.unit === u)), 'last-used amounts');
+  assert.equal($('#panel-day .day-total .num').textContent, '1,707');
+  assert.equal($('#basket-count').classList.contains('show'), false);
+});
+
+test('a past lunch is copied, adjusted and logged to another day in one go', async () => {
+  let ctx;
+  const { $, $$, click, input, entries, L } = await boot(async (L, store) => { ctx = await usualHistory(L, store); });
+  await click($('[data-action="day-prev"]'));
+  await click($('[data-action="day-prev"]'));
+  await click($('.slot-head [data-action="meal-copy"][data-slot="lunch"]'));
+  assert.equal($('#basket-count').textContent, '2');
+  await click($('#toast [data-action="toast-action"]')); // "Open"
+  assert.equal($('#bk-date').value, ctx.today, 'copies start on today');
+  assert.equal($('#bk-slot').value, 'lunch', 'copies keep their slot');
+  await input($$('[data-bk-qty]')[0], '1'); // the whole salad kit instead of half
+  assert.equal($('#bk-total').textContent, 'Total670 cal');
+  const target = L.addDays(ctx.today, -1);
+  await input($('#bk-date'), target, 'change');
+  await input($('#bk-slot'), 'dinner', 'change');
+  await click($('#bk-log'));
+  const logged = (await entries()).filter((e) => e.created_at > '2026-02');
+  assert.equal(logged.length, 2);
+  assert.ok(logged.every((e) => e.log_date === target && e.slot === 'dinner'));
+  assert.equal(logged.find((e) => e.food_id === 'f-salad').calories, 480);
+  assert.equal($('#day-picker').value, target, 'opens the day it logged to');
+  // Undo removes the whole batch and puts it back in the basket.
+  await click($('#toast [data-action="toast-action"]'));
+  assert.equal((await entries()).filter((e) => e.created_at > '2026-02').length, 0);
+  assert.equal($('#basket-count').textContent, '2');
+});
+
+test('delete an entry with undo; delete a meal', async () => {
+  let ctx;
+  const { $, click, entries, L } = await boot(async (L, store) => { ctx = await usualHistory(L, store); });
+  const y = L.addDays(ctx.today, -1);
+  await click($('[data-action="day-prev"]'));
+  const count = async () => (await entries()).filter((e) => e.log_date === y).length;
+  const before = await count();
+  await click($('[data-action="entry-delete"]'));
+  assert.equal(await count(), before - 1);
+  await click($('#toast [data-action="toast-action"]'));
+  assert.equal(await count(), before);
+  await click($('.slot-head [data-action="meal-delete"][data-slot="lunch"]'));
+  assert.equal((await entries()).filter((e) => e.log_date === y && e.slot === 'lunch').length, 0);
+});
+
+test('entry detail edits amount, unit, meal and date, and shows partial nutrients', async () => {
+  let ctx;
+  const app = await boot(async (L, store) => { ctx = await usualHistory(L, store); });
+  const { $, click, input, entries } = app;
+  await click($('[data-action="day-prev"]'));
+  await click($('[data-action="entry-open"][data-id="h1-breakfast-0"]'));
+  assert.equal($('#en-unit').tagName, 'SELECT', 'unit picker for a food with alternative units');
+  await input($('#en-unit'), 'cup', 'change');
+  await input($('#en-qty'), '2');
+  assert.match($('#en-nut .big-cal').textContent, /^380 /);
+  await input($('#en-slot'), 'am_snack', 'change');
+  await input($('#en-date'), ctx.today, 'change');
+  await click($('[data-action="entry-save"]'));
+  const e = (await entries()).find((x) => x.id === 'h1-breakfast-0');
+  assert.deepEqual([e.qty, e.unit, e.calories, e.slot, e.log_date], [2, 'cup', 380, 'am_snack', ctx.today]);
+  // Two days ago: bran has no protein value, milk has 8 g -> partial total
+  await click($('[data-action="day-prev"]'));
+  await click($('[data-action="day-prev"]'));
+  await click($('.slot-head [data-action="meal-nutrition"][data-slot="breakfast"]'));
+  assert.ok(app.w.document.body.textContent.includes('8 g, 1 of 2 foods'));
+});
+
+test('basket is kept on the device and clears with undo', async () => {
+  let store;
+  const { $, click } = await boot(async (L, s) => { store = s; await usualHistory(L, s); });
+  await click($('[data-action="add-open"][data-slot="dinner"]'));
+  await click($('#add-list [data-action="add-food"]'));
+  assert.equal((await store.getMeta('basket')).items.length, 1);
+  await click($('#add-foot [data-action="basket-open"]'));
+  await click($('[data-action="basket-clear"]'));
+  assert.equal((await store.getMeta('basket')).items.length, 0);
+  await click($('#toast [data-action="toast-action"]'));
+  assert.equal((await store.getMeta('basket')).items.length, 1);
+});
+
+run().then(() => process.exit(process.exitCode || 0)); // the app keeps a sync timer running

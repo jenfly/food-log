@@ -24,6 +24,10 @@ Classic `<script>` tags, loaded in this order. No modules, no bundler.
 - `sync.js`: Google sign-in through Supabase (PKCE, session in localStorage `jenfly-supabase-auth`, shared with the sibling apps) and row sync: push the outbox (foods, then entries, then combos) as upserts, then pull changes since the last pull minus 5 minutes, keyset-paged on `updated_at, id`. Plain `fetch`, no supabase-js.
 - `importer.js`: Track CSV import (pure). Stable hashed IDs, so re-importing adds nothing.
 - `app.js`: UI. Renders template strings; one delegated click handler keyed on `data-action`. Every write goes through `save()`, which calls `Sync.noteLocalChange()`. Escape user text with `esc()`.
+  - Sheets (`showSheet()`/`closeSheet()`): one at a time in `#sheet-root`; the first one pushes a history entry so the phone's back gesture closes it.
+  - Swipe rows (`swipeRow()`): pointer events with `touch-action: pan-y`, so only a sideways drag opens a row; one open at a time.
+  - Basket: `{ date, slot, items }` in IndexedDB `meta` (device only, never synced). Items point at foods, so logging uses the food's current nutrition.
+  - Undo: `toast(msg, { label: 'Undo', fn })`. Deletes are soft (`deleted_at`), so undo just clears it.
 - `sw.js`: cache-first app shell. **Bump `VERSION` whenever a cached file changes**, and add new files to `SHELL`. It deletes only `food-log-*` caches.
 
 Rules that are easy to break:
@@ -40,9 +44,10 @@ python3 -m http.server 8000        # then http://localhost:8000 (allowed as a si
 node tests/test.js                 # logic.js
 NODE_PATH=~/.local/node_modules node tests/sync-test.js   # db.js + sync.js, fake IndexedDB + fake Supabase
 FOODS_CSV=/path/to/foods.csv node tests/import-test.js    # importer.js; without FOODS_CSV the real-export checks are skipped
+NODE_PATH=~/.local/node_modules node tests/day-smoke.js  # Day screen + basket in jsdom (real index.html and scripts)
 ```
 
-`sync-test.js` needs `npm install --prefix ~/.local fake-indexeddb` (a dev tool, not an app dependency).
+`day-smoke.js` also needs jsdom (`npm install --prefix ~/.local jsdom`). `sync-test.js` needs `npm install --prefix ~/.local fake-indexeddb` (a dev tool, not an app dependency).
 
 ## Screenshots for every UI change
 

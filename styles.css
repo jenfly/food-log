@@ -139,3 +139,76 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
   transition:opacity .2s,transform .2s;z-index:50;max-width:calc(100% - 32px);
 }
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
+/* header actions + basket badge */
+.header-actions{display:flex;gap:8px;align-items:flex-start;}
+.basket-btn{position:relative;display:flex;align-items:center;justify-content:center;margin-top:2px;}
+.basket-btn svg{width:19px;height:19px;}
+.badge{
+  position:absolute;top:-7px;right:-7px;min-width:19px;height:19px;padding:0 5px;border-radius:999px;
+  background:var(--sage);color:#fff;font-size:11px;font-weight:700;line-height:19px;text-align:center;display:none;
+}
+.badge.show{display:block;}
+
+/* Day: tappable total + slots */
+button.day-total{display:block;width:100%;background:none;border:none;cursor:pointer;padding:0;color:inherit;}
+.slot-head{border-bottom:1px solid var(--line);padding:0;}
+.slot-head .swipe-content{display:flex;align-items:center;gap:8px;padding:6px 0;}
+.slot-head .slot-name{flex:1;}
+.slot.empty .slot-name{color:var(--ink-faint);font-weight:400;}
+.slot-cal-btn{background:none;border:none;font-size:13px;color:var(--ink-soft);cursor:pointer;padding:6px 4px;font-variant-numeric:tabular-nums;}
+.add-btn{width:32px;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--sage-deep);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;}
+.add-btn svg{width:16px;height:16px;}
+.slot .row{padding:0;border-bottom:1px solid var(--line);}
+.slot .row:last-child{border-bottom:none;}
+.slot .row .swipe-content,.basket-list .swipe-content{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;cursor:pointer;}
+
+/* swipe rows */
+.swipe{position:relative;overflow:hidden;}
+.swipe-actions{position:absolute;top:0;right:0;bottom:0;display:flex;}
+.swipe-actions button{width:76px;border:none;color:#fff;font-size:14px;font-weight:600;cursor:pointer;}
+.swipe-actions .act-copy{background:var(--sage);}
+.swipe-actions .act-delete{background:var(--clay);}
+.swipe-content{position:relative;background:var(--paper);touch-action:pan-y;transition:transform .18s ease;will-change:transform;}
+.swipe-content.dragging{transition:none;}
+.sheet .swipe-content{background:var(--paper);}
+.list .swipe-content{background:var(--card);}
+
+/* nutrition panel */
+.big-cal{font-family:Georgia,serif;font-size:30px;font-weight:600;color:var(--sage-deep);margin:0 0 2px;}
+.big-cal small{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:13px;font-weight:400;color:var(--ink-faint);}
+.sheet-sub{font-size:13px;color:var(--ink-faint);margin:-8px 0 14px;}
+.nut-list{margin:10px 0 14px;}
+.nut-row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;}
+.nut-row:last-child{border-bottom:none;}
+.nut-row .v{color:var(--ink-soft);font-variant-numeric:tabular-nums;text-align:right;}
+.nut-row.partial .v{color:var(--mustard);}
+.nut-row.none .v{color:var(--ink-faint);}
+
+/* add sheet */
+.sheet.tall{min-height:80vh;display:flex;flex-direction:column;}
+.sheet-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;}
+.sheet-head h2{margin:0;}
+.add-list{flex:1;}
+.add-list .row{cursor:pointer;}
+.add-list .row.added .row-name::after{content:" ✓";color:var(--sage);font-weight:600;}
+.sheet-foot{position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom));background:var(--paper);padding:12px 0 calc(4px + env(safe-area-inset-bottom));margin-top:12px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center;}
+.sheet-foot .grow{flex:1;}
+
+/* basket */
+.basket-list{margin:4px 0 0;}
+.basket-list .swipe{border-bottom:1px solid var(--line);}
+.basket-list .swipe-content{align-items:center;cursor:default;}
+.basket-row .row-main{flex:1;}
+.amount{display:flex;gap:6px;align-items:center;flex-shrink:0;}
+.amount input{width:72px;padding:7px 8px;font-size:16px;text-align:right;}
+.amount select{width:auto;max-width:120px;padding:7px 6px;font-size:14px;}
+.amount .unit-text{font-size:13px;color:var(--ink-soft);max-width:110px;overflow-wrap:anywhere;}
+.basket-row .row-cal{width:44px;text-align:right;}
+button.basket-total{display:flex;justify-content:space-between;width:100%;background:none;border:none;border-top:2px solid var(--line);padding:10px 0;font-size:15px;font-weight:600;color:var(--ink);cursor:pointer;margin-top:-1px;}
+.basket-empty{color:var(--ink-faint);font-size:14px;padding:18px 0;text-align:center;}
+.toast button{background:none;border:none;color:#CFE0C6;font-weight:700;font-size:14px;margin-left:14px;cursor:pointer;padding:0;}
+.toast.show{pointer-events:auto;}
+.slot-head,.slot .row{display:block;}
+.toast{display:flex;align-items:center;gap:14px;white-space:nowrap;}
+.toast button{margin-left:auto;}

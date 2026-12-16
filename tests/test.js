@@ -101,4 +101,83 @@ test('pullSince backs off five minutes; pullQuery pages by updated_at, id', () =
   assert.match(q, /or=\(updated_at\.gt\."2026-12-16T10:00:00\.5\+00:00",and\(updated_at\.eq\."2026-12-16T10:00:00\.5\+00:00",id\.gt\.abc\)\)$/);
 });
 
+/* ---------- Day screen + basket ---------- */
+const fd = (id, name, extra = {}) => Object.assign(L.makeFood(id, Object.assign({ name, base_qty: 1, base_unit: 'piece', calories: 100 }, extra)), extra);
+const en = (id, food, date, slot, qty = 1, unit = 'piece', created = '2026-01-01T00:00:00Z') =>
+  Object.assign(L.makeEntry(id, food, qty, unit, date, slot, created), {});
+
+test('slotNow picks the slot nearest the time of day', () => {
+  assert.equal(L.slotNow(new Date(2026, 11, 16, 12, 20)), 'lunch');
+  assert.equal(L.slotNow(new Date(2026, 11, 16, 19, 30)), 'late_snack');
+});
+
+test('lastUsed returns the most recent amount, else the base amount', () => {
+  const pb = fd('pb', 'peanut butter', { base_qty: 32, base_unit: 'g', units: [{ unit: 'tbsp', factor: 15 }] });
+  assert.deepEqual(L.lastUsed([], pb), { qty: 32, unit: 'g' });
+  const es = [en('1', pb, '2026-12-10', 'breakfast', 2, 'tbsp'), en('2', pb, '2026-12-12', 'breakfast', 16, 'g'),
+    Object.assign(en('3', pb, '2026-12-14', 'breakfast', 3, 'tbsp'), { deleted_at: 'x' })];
+  assert.deepEqual(L.lastUsed(es, pb), { qty: 16, unit: 'g' });
+});
+
+test('rankFoods puts recent and frequent first, this slot counting double', () => {
+  const a = fd('a', 'apple'), b = fd('b', 'banana'), c = fd('c', 'cookie'), z = fd('z', 'zucchini');
+  const arch = Object.assign(fd('x', 'archived thing'), { archived: true });
+  const es = [en('1', a, '2026-12-10', 'pm_snack'), en('2', a, '2026-12-11', 'pm_snack'), en('3', a, '2026-12-12', 'pm_snack'),
+    en('4', b, '2026-12-14', 'breakfast'), en('5', b, '2026-12-15', 'breakfast'),
+    en('6', c, '2026-12-01', 'pm_snack'),
+    en('7', z, '2025-01-01', 'breakfast'), en('8', z, '2025-01-02', 'breakfast'), en('9', z, '2025-01-03', 'breakfast')];
+  const ids = (o) => L.rankFoods([z, c, b, a, arch], es, Object.assign({ today: '2026-12-16' }, o)).map((f) => f.id);
+  assert.deepEqual(ids({ slot: 'breakfast' }), ['b', 'a', 'c', 'z'], 'old entries only count for recency');
+  assert.deepEqual(ids({ slot: 'pm_snack' }), ['a', 'b', 'c', 'z'], 'b and c tie; b is more recent');
+  assert.deepEqual(ids({ slot: 'pm_snack', query: 'an' }), ['b']);
+});
+
+test('rescaleEntry scales the entry\'s own values and converts units', () => {
+  const pb = fd('pb', 'pb', { base_qty: 32, base_unit: 'g', calories: 190, units: [{ unit: 'tbsp', factor: 15 }] });
+  const e = Object.assign(en('1', pb, '2026-12-10', 'breakfast', 30, 'g'), { calories: 180, nutrients: Object.assign(L.cleanNutrients({}), { protein_g: 6 }) });
+  const half = L.rescaleEntry(e, pb, 15, 'g');
+  assert.equal(half.calories, 90);
+  assert.equal(half.nutrients.protein_g, 3);
+  assert.equal(half.nutrients.iron_mg, null);
+  assert.equal(L.rescaleEntry(e, pb, 1, 'tbsp').calories, 90);
+  assert.equal(L.rescaleEntry(e, null, 60).calories, 360);
+  assert.equal(L.rescaleEntry(e, null, 1, 'tbsp'), null);
+  assert.equal(L.rescaleEntry(e, pb, 0), null);
+});
+
+test('basket: first add sets date and slot, later adds keep them', () => {
+  let b = L.emptyBasket();
+  const ctx = { today: '2026-12-16', viewDate: '2026-12-14', nowSlot: 'dinner' };
+  b = L.basketAdd(b, [{ key: 'k1', food_id: 'a', qty: 1, unit: 'piece' }], Object.assign({ kind: 'new' }, ctx));
+  assert.deepEqual([b.date, b.slot], ['2026-12-14', 'dinner'], 'new food: day viewed, slot nearest now');
+  b = L.basketAdd(b, [{ key: 'k2', food_id: 'b', qty: 2, unit: 'piece' }], Object.assign({ kind: 'copy', slot: 'lunch' }, ctx));
+  assert.deepEqual([b.date, b.slot, b.items.length], ['2026-12-14', 'dinner', 2]);
+  const c = L.basketAdd(L.emptyBasket(), [{ key: 'k', food_id: 'a', qty: 1, unit: 'piece' }], Object.assign({ kind: 'copy', slot: 'lunch' }, ctx));
+  assert.deepEqual([c.date, c.slot], ['2026-12-16', 'lunch'], 'copy: today, its own slot');
+  const d = L.basketAdd(L.emptyBasket(), [{ key: 'k', food_id: 'a', qty: 1, unit: 'piece' }], Object.assign({ kind: 'new', slot: 'am_snack' }, ctx));
+  assert.equal(d.slot, 'am_snack', 'new food added from a slot uses that slot');
+});
+
+test('basket logs entries from the food\'s current nutrition', () => {
+  const pizza = fd('p', 'pizza', { base_unit: 'pizza', calories: 900 });
+  const b = { date: '2026-12-15', slot: 'dinner', items: [{ key: 'k', food_id: 'p', qty: 0.5, unit: 'pizza' }] };
+  const lines = L.basketLines(b, { p: pizza });
+  assert.equal(lines[0].scaled.calories, 450);
+  let n = 0;
+  const es = L.basketToEntries(b, { p: pizza }, () => 'id' + (++n), 'T');
+  assert.deepEqual([es[0].id, es[0].log_date, es[0].slot, es[0].calories], ['id1', '2026-12-15', 'dinner', 450]);
+});
+
+test('nutrientRows marks partial and missing totals', () => {
+  const rows = L.nutrientRows(L.sumNutrition([
+    { calories: 1, nutrients: { iron_mg: 4, protein_g: 12.34, fat_g: 3.21 } },
+    { calories: 1, nutrients: { iron_mg: 3, protein_g: 1 } },
+    { calories: 1, nutrients: { protein_g: 1 } }]));
+  const by = Object.fromEntries(rows.map((r) => [r.key, r]));
+  assert.equal(by.iron_mg.text, '7 mg, 2 of 3 foods');
+  assert.equal(by.protein_g.text, '14 g');
+  assert.equal(by.fat_g.text, '3.2 g, 1 of 3 foods');
+  assert.equal(by.calcium_mg.text, 'No data');
+});
+
 run();
