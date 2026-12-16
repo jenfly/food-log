@@ -103,6 +103,14 @@
     return iso.slice(0, 4) === today.slice(0, 4) ? s : s + ', ' + d.getFullYear();
   }
 
+  // Two-part day title for the date row: { main: 'Today' | 'Yesterday' | 'Tuesday', sub: 'Dec 15' }.
+  function dayParts(iso, today) {
+    var d = parseISODate(iso);
+    var main = iso === today ? 'Today' : iso === addDays(today, -1) ? 'Yesterday' : iso === addDays(today, 1) ? 'Tomorrow' : WEEKDAYS[d.getDay()];
+    var sub = MONTHS[d.getMonth()] + ' ' + d.getDate() + (iso.slice(0, 4) === today.slice(0, 4) ? '' : ', ' + d.getFullYear());
+    return { main: main, sub: sub };
+  }
+
   /* ---------- numbers ---------- */
   function fmtCal(n) { return Math.round(n).toLocaleString('en-US'); }
   // Short, unit-friendly quantity text: 1, 0.5, 1.25, 0.667.
@@ -292,7 +300,7 @@
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
     unitFactor: unitFactor, scaleFood: scaleFood, sumNutrition: sumNutrition,
-    localDateISO: localDateISO, parseISODate: parseISODate, addDays: addDays, dayLabel: dayLabel,
+    localDateISO: localDateISO, parseISODate: parseISODate, addDays: addDays, dayLabel: dayLabel, dayParts: dayParts,
     fmtCal: fmtCal, fmtQty: fmtQty,
     COLUMNS: COLUMNS, TABLES: TABLES, toServerRow: toServerRow, makeFood: makeFood, makeEntry: makeEntry,
     live: live, entriesForDay: entriesForDay,

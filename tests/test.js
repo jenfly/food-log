@@ -27,6 +27,10 @@ test('dayLabel', () => {
   assert.equal(L.dayLabel('2026-12-15', '2026-12-16'), 'Yesterday');
   assert.equal(L.dayLabel('2026-12-13', '2026-12-16'), 'Sunday, Dec 13');
   assert.equal(L.dayLabel('2025-12-05', '2026-12-16'), 'Friday, Dec 5, 2025');
+  assert.deepEqual(L.dayParts('2026-12-16', '2026-12-16'), { main: 'Today', sub: 'Dec 16' });
+  assert.deepEqual(L.dayParts('2026-12-15', '2026-12-16'), { main: 'Yesterday', sub: 'Dec 15' });
+  assert.deepEqual(L.dayParts('2026-12-08', '2026-12-16'), { main: 'Tuesday', sub: 'Dec 8' });
+  assert.deepEqual(L.dayParts('2025-12-05', '2026-12-16'), { main: 'Friday', sub: 'Dec 5, 2025' });
 });
 
 const pizza = L.makeFood('f1', {

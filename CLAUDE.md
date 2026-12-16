@@ -55,4 +55,4 @@ Show screenshots of each affected view, with realistic invented data, before cal
 
 ## Style
 
-Follow Meal Planner: clean and compact, Georgia headings, sage palette. No placeholder or hint text in inputs, no chevron icons, no cards where a plain list works.
+Layout follows Track's density (decided Dec 16, 2026): one top bar (Day / Trends / Foods tabs, basket, menu), a slim date row, the day's calories only (no macros on the Day screen for now; a configurable second number may come later), then a shaded band per meal with compact one-line rows and calories in a single right-hand column. Add and Basket are full-screen pages; the basket shows protein, carbs and fat under its total. Colours are Meal Planner's sage palette, brightened (`--card` is white, `--paper` and `--band` are light creams). No placeholder or hint text in inputs, no chevron icons, no food photos.
