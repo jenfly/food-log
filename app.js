@@ -88,10 +88,11 @@
   function itemsFromEntries(rows) {
     return rows.map(function (e) { return { key: uuid(), food_id: e.food_id, qty: e.qty, unit: e.unit }; });
   }
+  // Copy entries into the basket and open it. From a detail sheet, the basket replaces that
+  // sheet in place (same history entry), so back still closes it.
   function copyToBasket(rows) {
-    var wasEmpty = !basket.items.length;
     setBasket(L.basketAdd(basket, itemsFromEntries(rows), { kind: 'copy', slot: rows[0].slot, today: L.localDateISO(), nowSlot: L.slotNow() }));
-    toast('Copied ' + plural(rows.length, 'food') + ' to the basket' + (wasEmpty ? '' : ''), { label: 'Open', fn: openBasket });
+    openBasket();
   }
 
   /* ---------- swipe rows ----------
@@ -566,13 +567,13 @@
     if (a === 'day-prev') { view.date = L.addDays(view.date, -1); renderDay(); }
     else if (a === 'day-nutrition') openDayNutrition();
     else if (a === 'meal-nutrition') openMealNutrition(el.dataset.slot);
-    else if (a === 'meal-copy') { var mc = dayEntries(view.date, el.dataset.slot); if (mc.length) { if (sheetKind) closeSheet(); copyToBasket(mc); } }
+    else if (a === 'meal-copy') { var mc = dayEntries(view.date, el.dataset.slot); if (mc.length) copyToBasket(mc); }
     else if (a === 'meal-delete') {
       var md = dayEntries(view.date, el.dataset.slot);
       if (md.length) { if (sheetKind) closeSheet(); deleteEntries(md, L.SLOT_LABELS[el.dataset.slot].toLowerCase()); }
     }
     else if (a === 'entry-open') openEntry(el.dataset.id);
-    else if (a === 'entry-copy') { var ec = entryById(el.dataset.id); if (ec) { if (sheetKind) closeSheet(); copyToBasket([ec]); } }
+    else if (a === 'entry-copy') { var ec = entryById(el.dataset.id); if (ec) copyToBasket([ec]); }
     else if (a === 'entry-delete') { var ed = entryById(el.dataset.id); if (ed) { if (sheetKind) closeSheet(); deleteEntries([ed], ed.food_name); } }
     else if (a === 'entry-save') saveEntry();
     else if (a === 'add-open') openAdd(el.dataset.slot);

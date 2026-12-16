@@ -92,7 +92,7 @@ test('a past lunch is copied, adjusted and logged to another day in one go', asy
   await click($('[data-action="day-prev"]'));
   await click($('.slot-head [data-action="meal-copy"][data-slot="lunch"]'));
   assert.equal($('#basket-count').textContent, '2');
-  await click($('#toast [data-action="toast-action"]')); // "Open"
+  assert.ok($('#bk-list'), 'Copy opens the basket straight away');
   assert.equal($('#bk-date').value, ctx.today, 'copies start on today');
   assert.equal($('#bk-slot').value, 'lunch', 'copies keep their slot');
   await input($$('[data-bk-qty]')[0], '1'); // the whole salad kit instead of half
@@ -147,6 +147,23 @@ test('entry detail edits amount, unit, meal and date, and shows partial nutrient
   await click($('[data-action="day-prev"]'));
   await click($('.slot-head [data-action="meal-nutrition"][data-slot="breakfast"]'));
   assert.ok(app.w.document.body.textContent.includes('8 g, 1 of 2 foods'));
+});
+
+test('Copy in an entry or meal detail sheet opens the basket in its place', async () => {
+  const { $, click, w } = await boot(async (L, store) => { await usualHistory(L, store); });
+  await click($('[data-action="day-prev"]'));
+  await click($('[data-action="entry-open"][data-id="h1-lunch-0"]'));
+  const depth = w.history.length;
+  await click($('#sheet-root [data-action="entry-copy"]'));
+  assert.ok($('#bk-list'), 'basket open');
+  assert.equal($('#bk-slot').value, 'lunch');
+  assert.equal(w.history.length, depth, 'no extra history entry');
+  await click($('.sheet-backdrop'));
+  assert.equal($('#sheet-root').innerHTML, '');
+  await click($('.slot-head [data-action="meal-nutrition"][data-slot="dinner"]'));
+  await click($('#sheet-root [data-action="meal-copy"]'));
+  assert.equal($('#basket-count').textContent, '2', 'dinner added to the lunch copy already there');
+  assert.equal($('#bk-slot').value, 'lunch', 'basket keeps the slot it already had');
 });
 
 test('basket is kept on the device and clears with undo', async () => {
