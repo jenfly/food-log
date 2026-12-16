@@ -21,6 +21,15 @@ The import reads `foods.csv` through a file picker and creates 124 foods and 1,0
 8. **Copy entry values straight from the CSV.** Don’t recalculate them.
 9. **Build each ID from the row’s contents.** Hash the original row for entries, and name plus brand for foods, into a UUID. Skip IDs that already exist, so running the import twice adds nothing and keeps later edits.
 
+### As built
+
+- Logic lives in `importer.js` (pure, tested in Node by `tests/import-test.js`).
+- Entry IDs hash the local date, meal slot, food name, brand, quantity, unit and which repeat of that line it is, not the whole raw row. `Created At` is left out so the catch-up CSV (made from screenshots, repeating Dec 13) matches export rows and skips them.
+- Food IDs hash name + brand (case-insensitive). If a food with the same name and brand is already on the device (e.g. pasted), entries attach to it instead of creating a second food.
+- Rows already on the device are skipped even if deleted since, so a re-import never brings back a deleted entry.
+- For the three foods with alternative units, the base row is the largest-quantity row in the base unit.
+- The two October rows an hour off (22:00 and 18:00 local) land in late snack and dinner.
+
 ## Checks
 
 Show a preview before saving, and make these automated tests:

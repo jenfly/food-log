@@ -19,9 +19,10 @@ Build one stage at a time and check it before starting the next.
 
 Classic `<script>` tags, loaded in this order. No modules, no bundler.
 
-- `logic.js`: pure functions (slots, dates, nutrition maths, row shapes, pull queries). No DOM, no storage, no network. Keep calculation, date and import logic here so it's testable in Node.
+- `logic.js`: pure functions (slots, dates, nutrition maths, row shapes, pull queries). No DOM, no storage, no network. Keep calculation and date logic here (import logic in `importer.js`) so it stays testable in Node.
 - `db.js`: IndexedDB store (`foods`, `entries`, `combos`, `outbox`, `meta`). `putLocal()` writes rows and queues them for push in one transaction.
 - `sync.js`: Google sign-in through Supabase (PKCE, session in localStorage `jenfly-supabase-auth`, shared with the sibling apps) and row sync: push the outbox (foods, then entries, then combos) as upserts, then pull changes since the last pull minus 5 minutes, keyset-paged on `updated_at, id`. Plain `fetch`, no supabase-js.
+- `importer.js`: Track CSV import (pure). Stable hashed IDs, so re-importing adds nothing.
 - `app.js`: UI. Renders template strings; one delegated click handler keyed on `data-action`. Every write goes through `save()`, which calls `Sync.noteLocalChange()`. Escape user text with `esc()`.
 - `sw.js`: cache-first app shell. **Bump `VERSION` whenever a cached file changes**, and add new files to `SHELL`. It deletes only `food-log-*` caches.
 
@@ -29,7 +30,7 @@ Rules that are easy to break:
 - Today's date comes from `Logic.localDateISO()`, never `toISOString()`.
 - Missing nutrients are `null`, never 0. Totals report how many items had a value.
 - Never hard-delete: set `deleted_at`.
-- Row IDs come from `crypto.randomUUID()` on the device (the import will use content hashes).
+- Row IDs come from `crypto.randomUUID()` on the device (imported rows use content hashes instead).
 - Never commit CSV exports or real food data (`*.csv` is gitignored). Test data must be invented, except tests that read the real CSV from a path outside the repo.
 
 ## Running and testing
@@ -38,6 +39,7 @@ Rules that are easy to break:
 python3 -m http.server 8000        # then http://localhost:8000 (allowed as a sign-in redirect)
 node tests/test.js                 # logic.js
 NODE_PATH=~/.local/node_modules node tests/sync-test.js   # db.js + sync.js, fake IndexedDB + fake Supabase
+FOODS_CSV=/path/to/foods.csv node tests/import-test.js    # importer.js; without FOODS_CSV the real-export checks are skipped
 ```
 
 `sync-test.js` needs `npm install --prefix ~/.local fake-indexeddb` (a dev tool, not an app dependency).

@@ -121,7 +121,54 @@
     $('food-form').dataset.id = food ? food.id : '';
     if (!food) $('ff-name').focus();
   }
-  function closeSheet() { $('sheet-root').innerHTML = ''; }
+  function closeSheet() { $('sheet-root').innerHTML = ''; pendingImport = null; }
+
+  /* ---------- CSV import (rules in misc/import.md) ---------- */
+  var pendingImport = null;
+  function shortDate(iso) { return L.dayLabel(iso, '0000-00-00'); }
+  function readImport(file) {
+    file.text().then(function (text) {
+      return window.Importer.importCSV(text, { foods: state.foods, entries: state.entries });
+    }).then(showImportPreview).catch(function (e) { toast('Could not read that file: ' + (e && e.message)); });
+  }
+  function showImportPreview(r) {
+    var dates = r.newEntries.map(function (e) { return e.log_date; }).sort();
+    var totals = window.Importer.dayTotals(r.newEntries), days = Object.keys(totals).length;
+    var cal = Object.keys(totals).reduce(function (s, d) { return s + totals[d].calories; }, 0);
+    function line(label, value) { return '<div class="row"><div class="row-name">' + label + '</div><div class="row-cal">' + value + '</div></div>'; }
+    var h = '<div class="sheet-backdrop" data-action="sheet-close"><div class="sheet"><h2>Import from Track</h2><div class="list">' +
+      line('New foods', r.newFoods.length.toLocaleString('en-US') + (r.skipped.foods ? ' <span class="row-sub">(' + r.skipped.foods + ' already here)</span>' : '')) +
+      line('New entries', r.newEntries.length.toLocaleString('en-US') + (r.skipped.entries ? ' <span class="row-sub">(' + r.skipped.entries.toLocaleString('en-US') + ' already here)</span>' : ''));
+    if (r.newEntries.length) {
+      h += line('Days', days.toLocaleString('en-US')) +
+        line('From', esc(shortDate(dates[0]))) + line('To', esc(shortDate(dates[dates.length - 1]))) +
+        line('Average per day', L.fmtCal(cal / days) + ' cal');
+    }
+    h += '</div>';
+    if (r.problems.length) {
+      h += '<p class="menu-line err" style="margin-top:12px">' + r.problems.length + ' lines could not be read and will be left out:</p>' +
+        '<p class="menu-line">' + r.problems.slice(0, 8).map(esc).join('<br>') + (r.problems.length > 8 ? '<br>…' : '') + '</p>';
+    }
+    var n = r.newFoods.length + r.newEntries.length;
+    h += '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn-plain" data-action="sheet-close">Cancel</button>' +
+      '<button type="button" class="btn-primary" data-action="import-go"' + (n ? '' : ' disabled') + '>' +
+      (n ? 'Import' : 'Nothing new to import') + '</button></div></div></div>';
+    $('sheet-root').innerHTML = h;
+    pendingImport = r;
+  }
+  function runImport() {
+    var r = pendingImport;
+    if (!r) return;
+    pendingImport = null;
+    // Foods first, so every entry points to a food that exists.
+    save('foods', r.newFoods).then(function () { return save('entries', r.newEntries); }).then(function () {
+      closeSheet();
+      var last = r.newEntries.map(function (e) { return e.log_date; }).sort().pop();
+      if (last) view.date = last;
+      setTab('day');
+      toast('Imported ' + r.newFoods.length + ' foods and ' + r.newEntries.length.toLocaleString('en-US') + ' entries');
+    }).catch(function (e) { toast('Import failed: ' + (e && e.message)); });
+  }
 
   function submitFoodForm(form) {
     var name = $('ff-name').value.trim(), unit = $('ff-unit').value.trim();
@@ -167,7 +214,9 @@
       h += '<button class="btn-primary btn-block" data-action="sign-in">Sign in with Google</button>' +
         '<p class="menu-line" style="margin:8px 0 0">Same account as Meal Planner, Journal and Well Tended.</p>';
     }
-    h += '</div>';
+    h += '</div><div class="menu-section"><p class="menu-title">Data</p>' +
+      '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button>' +
+      '<input type="file" id="import-file" accept=".csv,text/csv" hidden></div>';
     $('menu-panel').innerHTML = h;
   }
   function toggleMenu(open) {
@@ -211,11 +260,14 @@
     else if (a === 'sign-in') Sync.signIn().catch(function () { toast('Could not start sign-in'); });
     else if (a === 'sign-out') { Sync.signOut(); renderMenu(); }
     else if (a === 'sync-now') Sync.syncNow();
+    else if (a === 'import-pick') { var fi = $('import-file'); fi.value = ''; fi.click(); }
+    else if (a === 'import-go') { el.disabled = true; runImport(); }
   });
   document.addEventListener('input', function (ev) {
     if (ev.target.id === 'food-search') { view.foodQuery = ev.target.value; renderFoods(true); }
   });
   document.addEventListener('change', function (ev) {
+    if (ev.target.id === 'import-file' && ev.target.files[0]) { toggleMenu(false); readImport(ev.target.files[0]); return; }
     if (ev.target.id === 'day-picker' && ev.target.value) { view.date = ev.target.value; renderDay(); }
   });
   document.addEventListener('submit', function (ev) {
