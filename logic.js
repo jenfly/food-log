@@ -483,7 +483,7 @@
     var x = a.split('-').map(Number), y = b.split('-').map(Number);
     return Math.round((Date.UTC(y[0], y[1] - 1, y[2]) - Date.UTC(x[0], x[1] - 1, x[2])) / 864e5);
   }
-  function weekStart(iso) { return addDays(iso, -parseISODate(iso).getDay()); } // weeks start on Sunday
+  function weekStart(iso) { return addDays(iso, -((parseISODate(iso).getDay() + 6) % 7)); } // weeks start on Monday
   var TREND_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All'], ['custom', 'Custom']];
   // { from, to, span } for a range kind. Ranges end yesterday: today is usually incomplete.
   // 'all' starts at the first logged day; 'custom' uses custom.from/to, capped at yesterday.
@@ -529,7 +529,7 @@
     r.span = range.span; r.logged = Object.keys(daily).length;
     return r;
   }
-  // Sunday-to-Saturday weeks covering the range, oldest first. Weeks with nothing logged have
+  // Monday-to-Sunday weeks covering the range, oldest first. Weeks with nothing logged have
   // average null, so the chart leaves a gap. Each week lists its logged days with their values.
   function weeklyTrend(entries, key, range) {
     if (range.from > range.to) return [];

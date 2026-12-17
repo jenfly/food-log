@@ -34,7 +34,7 @@ Everything being logged goes through the basket: searched foods, copied foods an
 - Average daily calories for 7, 30 or 90 days, all time, or a custom range.
 - Count only days with entries, and show how many: “1,770 average, 79 of 79 days”.
 - Leave today out of averages, since it’s usually incomplete.
-- Weekly chart of average calories per logged day, with weeks starting on Sunday like Track’s calendar. Tap a week to list its days, then a day to open it.
+- Weekly chart of average calories per logged day, with weeks starting on Monday (changed from Track’s Sunday on Dec 17, 2026). Tap a week to list its days, then a day to open it.
 - A nutrient picker switches the average and chart from calories to protein, fiber, sodium or any other stored nutrient. It always opens on calories, and uses the same partial marking as the Day screen.
 - Leave gaps where nothing was logged; don’t plot them as zero.
 - Common combinations: foods often logged in the same meal, with a button to save one as a combo.

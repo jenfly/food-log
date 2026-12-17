@@ -168,14 +168,16 @@ test('trendSummary counts logged days only and marks partial nutrients', () => {
   assert.deepEqual([fib.average, fib.days, fib.logged, fib.known, fib.of, fib.partial], [4, 2, 3, 2, 4, true], 'Dec 12 has no fiber value, so it is not a 0');
 });
 
-test('weeklyTrend: Sunday weeks, gaps for empty weeks, days listed', () => {
+test('weeklyTrend: Monday weeks, gaps for empty weeks, days listed', () => {
   const e = (d, cal) => ({ log_date: d, calories: cal, nutrients: {} });
-  const es = [e('2026-11-29', 1000), e('2026-12-05', 2000), e('2026-12-15', 1800), e('2026-12-15', 200)];
-  const w = L.weeklyTrend(es, 'calories', { from: '2026-11-30', to: '2026-12-15', span: 16 });
-  assert.deepEqual(w.map((x) => [x.start, x.average, x.count]), [['2026-11-29', 2000, 1], ['2026-12-06', null, 0], ['2026-12-13', 2000, 1]], 'Nov 29 is before the range');
+  const es = [e('2026-11-30', 1000), e('2026-12-06', 2000), e('2026-12-15', 1800), e('2026-12-15', 200)];
+  const w = L.weeklyTrend(es, 'calories', { from: '2026-12-01', to: '2026-12-15', span: 15 });
+  assert.deepEqual(w.map((x) => [x.start, x.average, x.count]), [['2026-11-30', 2000, 1], ['2026-12-07', null, 0], ['2026-12-14', 2000, 1]], 'Nov 30 is before the range; Sunday Dec 6 ends the first week');
   assert.deepEqual(w[2].days, [{ date: '2026-12-15', value: 2000, known: 2, of: 2 }]);
-  assert.equal(L.weekLabel('2026-11-29', '2026-12-16'), 'Nov 29–Dec 5');
-  assert.equal(L.weekLabel('2025-12-28', '2026-12-16'), 'Dec 28–Jan 3, 2026');
+  assert.equal(L.weekStart('2026-12-13'), '2026-12-07', 'a Sunday belongs to the week before');
+  assert.equal(L.weekStart('2026-12-14'), '2026-12-14');
+  assert.equal(L.weekLabel('2026-11-30', '2026-12-16'), 'Nov 30–Dec 6');
+  assert.equal(L.weekLabel('2025-12-29', '2026-12-16'), 'Dec 29–Jan 4, 2026');
 });
 
 const PIZZA_PASTE = require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures/pizza-paste.json'), 'utf8');
