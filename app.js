@@ -20,7 +20,9 @@
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
     plusCircle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="12" cy="12" r="10" stroke-width="1.8"/><path d="M12 7.5v9M7.5 12h9" stroke-width="2.4"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    basket: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-2 10a2 2 0 0 1-2 1.6H7A2 2 0 0 1 5 19L3 9z"/><path d="M8 9l3-5M16 9l-3-5"/></svg>'
+    basket: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-2 10a2 2 0 0 1-2 1.6H7A2 2 0 0 1 5 19L3 9z"/><path d="M8 9l3-5M16 9l-3-5"/></svg>',
+    // Placeholder for foods without a photo: a bowl with steam (drawn for this app).
+    bowl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12h17a8.5 7 0 0 1-17 0z"/><path d="M9.5 20.5h5"/><path d="M9.5 9c-.8-1 .8-2 0-3.5M14.5 9c-.8-1 .8-2 0-3.5"/></svg>'
   };
   function slotOptions(sel) {
     return L.SLOTS.map(function (s) { return '<option value="' + s + '"' + (s === sel ? ' selected' : '') + '>' + L.SLOT_LABELS[s] + '</option>'; }).join('');
@@ -182,9 +184,25 @@
   /* ---------- Day ---------- */
   // Compact rows like Track: a date row, the day's calories, then a shaded band per meal with
   // its entries below. Calories sit in one right-hand column all the way down.
-  function itemRow(name, sub, cal) {
-    return '<div class="main"><div class="n">' + esc(name) + '</div>' + (sub ? '<div class="s">' + esc(sub) + '</div>' : '') + '</div>' +
+  function itemRow(name, sub, cal, foodId) {
+    return thumbHTML(foodId) + '<div class="main"><div class="n">' + esc(name) + '</div>' + (sub ? '<div class="s">' + esc(sub) + '</div>' : '') + '</div>' +
       '<div class="k">' + cal + '</div>';
+  }
+  /* Food photos: rows render a placeholder span, then fillThumbs() swaps in the food's photo.
+     The data URL is checked (L.safeThumb) and set through img.src, never written into HTML. */
+  function thumbHTML(foodId) { return '<span class="thumb" data-thumb="' + esc(foodId || '') + '">' + ICON.bowl + '</span>'; }
+  function setThumb(el, url) {
+    var t = L.safeThumb(url);
+    if (!t) { if (el.classList.contains('photo')) { el.innerHTML = ICON.bowl; el.classList.remove('photo'); } return; }
+    var img = el.querySelector('img');
+    if (!img) { img = document.createElement('img'); img.alt = ''; el.replaceChildren(img); el.classList.add('photo'); }
+    img.src = t;
+  }
+  function fillThumbs(root) {
+    var by = foodsById();
+    Array.prototype.forEach.call((root || document).querySelectorAll('[data-thumb]'), function (el) {
+      var f = by[el.dataset.thumb]; setThumb(el, f && f.thumb);
+    });
   }
   function entrySub(e) {
     var f = foodById(e.food_id);
@@ -211,11 +229,12 @@
       rows.forEach(function (e) {
         h += '<div class="item">' + swipeRow(actBtn('act-delete', 'Delete', 'entry-delete', 'data-id="' + esc(e.id) + '"') +
           actBtn('act-copy', 'Copy', 'entry-copy', 'data-id="' + esc(e.id) + '"'),
-          itemRow(e.food_name, entrySub(e), L.fmtCal(e.calories)), '', 'data-action="entry-open" data-id="' + esc(e.id) + '"') + '</div>';
+          itemRow(e.food_name, entrySub(e), L.fmtCal(e.calories), e.food_id), '', 'data-action="entry-open" data-id="' + esc(e.id) + '"') + '</div>';
       });
     });
     openSwipe = null;
     $('panel-day').innerHTML = h;
+    fillThumbs($('panel-day'));
   }
 
   /* ---------- Trends (rules in misc/screens.md) ---------- */
@@ -301,6 +320,7 @@
     sheetKind = kind; openSwipe = null;
     var grab = cls === 'full' ? '' : '<div class="sheet-grab" aria-hidden="true"></div>';
     $('sheet-root').innerHTML = '<div class="sheet-backdrop' + (cls ? ' ' + cls : '') + '" data-action="sheet-close"><div class="sheet' + (cls ? ' ' + cls : '') + '">' + grab + inner + '</div></div>';
+    fillThumbs($('sheet-root'));
     document.body.classList.add('sheet-open');
     if (!sheetInHistory) { sheetInHistory = true; history.pushState({ sheet: true }, ''); }
   }
@@ -393,8 +413,9 @@
     $('add-list').innerHTML = foods.length ? foods.map(function (f) {
       var last = L.lastUsed(state.entries, f), sc = L.scaleFood(f, last.qty, last.unit);
       return '<div class="item plain' + (adding.added[f.id] ? ' added' : '') + '" data-action="add-food" data-id="' + esc(f.id) + '">' +
-        itemRow(f.name, [f.brand, L.fmtQty(last.qty) + ' ' + last.unit].filter(Boolean).join(' · '), sc ? L.fmtCal(sc.calories) : '') + '</div>';
+        itemRow(f.name, [f.brand, L.fmtQty(last.qty) + ' ' + last.unit].filter(Boolean).join(' · '), sc ? L.fmtCal(sc.calories) : '', f.id) + '</div>';
     }).join('') : '<p class="empty-note">No matching foods</p>';
+    fillThumbs($('add-list'));
   }
   function basketTotal() {
     return L.basketLines(basket, foodsById()).reduce(function (s, l) { return s + (l.scaled ? l.scaled.calories : 0); }, 0);
@@ -452,12 +473,13 @@
       var unit = f && L.unitsOf(f).length > 1
         ? '<label class="pick"><span>' + esc(it.unit) + '</span><select data-bk-unit="' + k + '" aria-label="Unit">' + unitOptions(f, it.unit) + '</select></label>'
         : esc(it.unit);
-      var content = '<div class="bgrid"><input type="number" step="any" min="0" inputmode="decimal" data-bk-qty="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
+      var content = '<div class="bgrid">' + thumbHTML(it.food_id) + '<input type="number" step="any" min="0" inputmode="decimal" data-bk-qty="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
         '<div class="u">' + unit + '</div>' +
         '<div class="k" data-bk-cal="' + k + '">' + (l.scaled ? L.fmtCal(l.scaled.calories) : '–') + '</div>' +
         '<div class="n">' + esc(f ? f.name : 'Missing food') + '</div></div>';
       return swipeRow(actBtn('act-delete', 'Remove', 'basket-remove', 'data-key="' + k + '"'), content, 'basket-row');
     }).join('');
+    fillThumbs($('bk-list'));
     updateBasketTotals();
   }
   function macro(sum, key, label) {
@@ -548,9 +570,10 @@
       var sub = f.recipe ? 'Recipe · makes ' + L.fmtQty(f.recipe.servings) + (f.recipe.servings === 1 ? ' serving' : ' servings')
         : [f.brand, L.fmtQty(f.base_qty) + ' ' + f.base_unit].filter(Boolean).join(' · ');
       return '<div class="item plain' + (f.archived ? ' archived' : '') + '" data-action="food-open" data-id="' + esc(f.id) + '">' +
-        itemRow(f.name, sub, L.fmtCal(f.calories)) + '</div>';
+        itemRow(f.name, sub, L.fmtCal(f.calories), f.id) + '</div>';
     }).join('') +
       (archivedCount ? '<p class="count-line"><a href="#" data-action="toggle-archived">' + (view.showArchived ? 'Hide' : 'Show') + ' ' + archivedCount + ' archived</a></p>' : '');
+    fillThumbs($('food-list'));
   }
 
   // Close the open sheet (and drop the history entry it added).
@@ -611,7 +634,8 @@
   function numVal(v) { return v === null || v === undefined ? '' : String(v); }
   function openFoodForm(food) {
     var f = food || { name: '', brand: '', base_qty: 1, base_unit: '', calories: '', nutrients: {}, units: [] };
-    foodDraft = { id: food ? food.id : '', source: food ? food.source : 'manual', dupOk: false };
+    recipeDraft = null;
+    foodDraft = { id: food ? food.id : '', source: food ? food.source : 'manual', dupOk: false, thumb: food ? L.safeThumb(food.thumb) : null, thumbChanged: false };
     var h = '<div class="screen-head"><button class="ibtn" data-action="sheet-close" aria-label="Close">' + ICON.close + '</button>' +
       '<h2 id="ff-title">' + (food ? 'Edit food' : 'New food') + '</h2></div>' +
       '<form id="food-form" class="screen-body ff" autocomplete="off" novalidate>';
@@ -621,7 +645,7 @@
         '<div class="ff-paste-row"><button type="button" class="btn-plain" data-action="paste-clipboard">Paste</button>' +
         '<span id="ff-paste-msg"></span></div></div>';
     }
-    h += '<div id="ff-notice"></div><div class="ff-main">' +
+    h += '<div id="ff-notice"></div>' + photoRowHTML() + '<div class="ff-main">' +
       '<div class="field"><label for="ff-name">Name</label><input type="text" id="ff-name" value="' + esc(f.name) + '"></div>' +
       '<div class="field"><label for="ff-brand">Brand</label><input type="text" id="ff-brand" value="' + esc(f.brand || '') + '"></div>' +
       '<div class="field-row">' +
@@ -645,6 +669,7 @@
       '<span></span><button type="submit" form="food-form" class="btn-primary">Save</button></div>';
     showSheet('food', h, 'full');
     renderUnitRows(f.units || []);
+    renderPhotoRow();
   }
   function renderUnitRows(units) {
     var base = $('ff-unit').value.trim();
@@ -714,6 +739,7 @@
       if (same) { setNotice(dupNotice(same)); $('food-form').scrollTop = 0; return; }
     }
     var fields = { name: name, brand: brand, base_qty: qty, base_unit: unit, calories: cal, nutrients: L.cleanNutrients(nutrients), units: units };
+    if (foodDraft.thumbChanged) fields.thumb = foodDraft.thumb; // otherwise an existing food keeps its photo
     var row = existing ? Object.assign({}, existing, fields, { source: foodDraft.source || existing.source })
       : L.makeFood(uuid(), Object.assign(fields, { source: foodDraft.source }));
     var more = L.refreshRecipes(state.foods.filter(function (x) { return x.id !== row.id; }).concat([row]), row.id);
@@ -726,6 +752,68 @@
     if (!navigator.clipboard || !navigator.clipboard.readText) { $('ff-paste').focus(); toast('Long-press the box to paste'); return; }
     navigator.clipboard.readText().then(function (t) { $('ff-paste').value = t; applyPaste(t); })
       .catch(function () { $('ff-paste').focus(); toast('Long-press the box to paste'); });
+  }
+
+  /* ---------- food photo: one small square thumbnail, made on the device ----------
+     The food page and the recipe page share this control; it edits `thumb` on whichever draft is open.
+     The original photo is never stored or sent. */
+  function photoDraft() { return foodDraft || recipeDraft; }
+  function photoRowHTML() {
+    return '<div class="ff-photo"><button type="button" class="thumb-btn" data-action="photo-pick" aria-label="Choose a photo">' +
+      '<span class="thumb" id="ff-thumb">' + ICON.bowl + '</span></button><div id="ff-photo-links"></div></div>';
+  }
+  function renderPhotoRow() {
+    var d = photoDraft(), el = $('ff-thumb'); if (!d || !el) return;
+    setThumb(el, d.thumb);
+    $('ff-photo-links').innerHTML = d.thumb
+      ? '<button type="button" class="link" data-action="photo-pick">Replace photo</button><button type="button" class="link danger" data-action="photo-remove">Remove</button>'
+      : '<button type="button" class="link" data-action="photo-pick">Add photo</button>';
+  }
+  function setDraftThumb(url) {
+    var d = photoDraft(); if (!d) return;
+    d.thumb = url; d.thumbChanged = true;
+    renderPhotoRow();
+  }
+  // The picked file as something drawable, upright: createImageBitmap applies the photo's rotation
+  // (EXIF); where that option or format isn't supported, an <img> does the same.
+  function loadPicture(file) {
+    function viaImg() {
+      return new Promise(function (resolve, reject) {
+        var url = URL.createObjectURL(file), img = new Image();
+        img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('not a picture this browser can open')); };
+        img.src = url;
+      });
+    }
+    return window.createImageBitmap ? createImageBitmap(file, { imageOrientation: 'from-image' }).catch(viaImg) : viaImg();
+  }
+  function canvas(size) { var c = document.createElement('canvas'); c.width = c.height = size; return c; }
+  // Centre square, scaled down in halves (smoother than one big step), on white for transparent PNGs.
+  function makeThumb(file) {
+    return loadPicture(file).then(function (pic) {
+      var S = L.THUMB_SIZE, c = L.thumbCrop(pic.naturalWidth || pic.width, pic.naturalHeight || pic.height);
+      var src = pic, sx = c.sx, sy = c.sy, size = c.size;
+      if (!size) throw new Error('the picture is empty');
+      while (size > S * 2) {
+        var half = Math.round(size / 2), t = canvas(half), tc = t.getContext('2d');
+        tc.imageSmoothingQuality = 'high';
+        tc.drawImage(src, sx, sy, size, size, 0, 0, half, half);
+        src = t; sx = sy = 0; size = half;
+      }
+      var out = canvas(S), ctx = out.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, S, S);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, sx, sy, size, size, 0, 0, S, S);
+      if (pic.close) pic.close();
+      var url = L.pickThumb(function (type, q) { return out.toDataURL(type, q); });
+      if (!url) throw new Error('the photo would not fit');
+      return url;
+    });
+  }
+  function photoChosen(file) {
+    var d = photoDraft(); if (!d) return;
+    makeThumb(file).then(function (url) { if (photoDraft() === d) setDraftThumb(url); })
+      .catch(function (e) { toast('Could not use that photo: ' + (e && e.message)); });
   }
 
   /* ---------- combos (plan in misc/combos-and-recipes.md) ----------
@@ -805,7 +893,7 @@
       var unit = f && L.unitsOf(f).length > 1
         ? '<label class="pick"><span>' + esc(it.unit) + '</span><select data-cu="' + k + '" aria-label="Unit">' + unitOptions(f, it.unit) + '</select></label>'
         : esc(it.unit);
-      return '<div class="bgrid"><input type="number" step="any" min="0" inputmode="decimal" data-cq="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
+      return '<div class="bgrid">' + thumbHTML(it.food_id) + '<input type="number" step="any" min="0" inputmode="decimal" data-cq="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
         '<div class="u">' + unit + '</div><div class="k" data-ck="' + k + '"></div><div class="n">' + esc(f ? f.name : 'Missing food') + '</div></div>';
     }).join('') + '</div>';
   }
@@ -929,9 +1017,10 @@
       '<button class="choice" data-action="new-recipe"><b>Recipe</b><span>Made from foods you already have; logs by the serving</span></button>');
   }
   function openRecipe(food, convert) {
+    foodDraft = null; // coming from the food page ("Turn into a recipe")
     recipeDraft = {
       id: food ? food.id : '', convert: !!convert, name: food ? food.name : '',
-      servings: food && food.recipe ? food.recipe.servings : '',
+      servings: food && food.recipe ? food.recipe.servings : '', thumb: food ? L.safeThumb(food.thumb) : null, thumbChanged: false,
       items: food && food.recipe ? food.recipe.items.map(function (it) { return { key: uuid(), food_id: it.food_id, qty: it.qty, unit: it.unit }; }) : []
     };
     renderRecipePage();
@@ -941,7 +1030,7 @@
     adding = null;
     var h = '<div class="screen-head"><button class="ibtn" data-action="sheet-close" aria-label="Close">' + ICON.close + '</button>' +
       '<h2>' + (d.convert ? 'Turn into a recipe' : food ? 'Edit recipe' : 'New recipe') + '</h2></div>' +
-      '<form id="recipe-form" class="screen-body ff" autocomplete="off" novalidate><div class="ff-main">' +
+      '<form id="recipe-form" class="screen-body ff" autocomplete="off" novalidate>' + photoRowHTML() + '<div class="ff-main">' +
       '<div class="field"><label for="rf-name">Name</label><input type="text" id="rf-name" value="' + esc(d.name) + '"></div>' +
       '<label class="servings" for="rf-servings"><span>Makes</span><input type="number" id="rf-servings" step="any" min="0" inputmode="decimal" value="' + esc(d.servings === '' ? '' : L.fmtQty(d.servings)) + '"><span>servings</span></label></div>' +
       '<div class="band-label">Ingredients</div><div id="rf-list">' + (d.items.length ? d.items.map(function (it) {
@@ -949,7 +1038,7 @@
         var unit = f && L.unitsOf(f).length > 1
           ? '<label class="pick"><span>' + esc(it.unit) + '</span><select data-rf-unit="' + k + '" aria-label="Unit">' + unitOptions(f, it.unit) + '</select></label>'
           : esc(it.unit);
-        var content = '<div class="bgrid"><input type="number" step="any" min="0" inputmode="decimal" data-rf-qty="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
+        var content = '<div class="bgrid">' + thumbHTML(it.food_id) + '<input type="number" step="any" min="0" inputmode="decimal" data-rf-qty="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
           '<div class="u">' + unit + '</div><div class="k" data-rf-cal="' + k + '"></div>' +
           '<div class="n">' + esc(f ? f.name : 'Missing food') + '</div></div>';
         return swipeRow(actBtn('act-delete', 'Remove', 'rf-remove', 'data-key="' + k + '"'), content, 'basket-row');
@@ -960,6 +1049,7 @@
       '<div class="screen-foot">' + (food && !d.convert ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button>' : '') +
       '<span></span><button type="submit" form="recipe-form" class="btn-primary">Save</button></div>';
     showSheet('recipe', h, 'full');
+    renderPhotoRow();
     updateRecipeTotals();
   }
   function updateRecipeTotals() {
@@ -1006,7 +1096,7 @@
     var same = L.sameFood(state.foods, name, existing ? existing.brand : null, d.id);
     if (same) { toast('You already have a food called ' + same.name); return; }
     var base = existing || L.makeFood(uuid(), { name: name, base_qty: 1, base_unit: 'serving', calories: 0, source: 'manual' });
-    var row = L.recipeFood(Object.assign({}, base, { name: name }), { servings: d.servings, items: d.items }, by);
+    var row = L.recipeFood(Object.assign({}, base, { name: name }, d.thumbChanged ? { thumb: d.thumb } : {}), { servings: d.servings, items: d.items }, by);
     save('foods', [row]).then(function () {
       closeSheet(); renderFoods();
       toast((existing ? 'Saved ' : 'Added ') + name + ' · ' + L.fmtCal(row.calories) + ' cal per serving');
@@ -1177,11 +1267,14 @@
     else if (a === 'export-json') { toggleMenu(false); exportJSON(); }
     else if (a === 'export-csv') { toggleMenu(false); exportCSV(); }
     else if (a === 'paste-clipboard') pasteFromClipboard();
+    else if (a === 'photo-pick') { var pf = $('photo-file'); pf.value = ''; pf.click(); }
+    else if (a === 'photo-remove') { var pd = photoDraft(), was = pd && pd.thumb; setDraftThumb(null); if (was) toast('Photo removed', { label: 'Undo', fn: function () { if (photoDraft() === pd) setDraftThumb(was); } }); }
     else if (a === 'ff-add-unit') { var us = readUnitRows(); us.push({ unit: '', factor: '' }); renderUnitRows(us); var ns = document.querySelectorAll('#ff-units .u-name'); ns[ns.length - 1].focus(); }
     else if (a === 'ff-remove-unit') el.closest('.ff-unit-row').remove();
     else if (a === 'ff-add-anyway') { foodDraft.dupOk = true; setNotice(''); submitFoodForm(); }
     else if (a === 'ff-update-existing') {
       foodDraft.id = el.dataset.id; foodDraft.dupOk = true; setNotice('');
+      if (!foodDraft.thumbChanged) { var ue = foodById(el.dataset.id); foodDraft.thumb = ue ? L.safeThumb(ue.thumb) : null; renderPhotoRow(); }
       $('ff-title').textContent = 'Update food'; toast('Save to update it');
     }
     else if (a === 'import-go') { el.disabled = true; runImport(); }
@@ -1205,6 +1298,7 @@
     if (ev.target.id === 'import-file' && ev.target.files[0]) {
       toggleMenu(false); toast('Reading ' + ev.target.files[0].name + '…'); readImport(ev.target.files[0]); return;
     }
+    if (ev.target.id === 'photo-file') { if (ev.target.files[0]) photoChosen(ev.target.files[0]); return; }
     var t = ev.target;
     if (t.id === 'day-picker' && t.value) { view.date = t.value; renderDay(); }
     else if (t.id === 'food-sort') {

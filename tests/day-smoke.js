@@ -395,4 +395,78 @@ test('recipes: build from ingredients, per-serving totals, recalculated when a f
   assert.deepEqual([ck.recipe.servings, ck.base_unit, Math.round(ck.calories * 100) / 100], [12, 'serving', 9.17]);
 });
 
+test('food photos: rows show photo or placeholder; add, keep, remove and paste with a photo', async () => {
+  const PHOTO = 'data:image/webp;base64,UklGRg==';
+  let ctx;
+  const { $, $$, click, input, w } = await boot(async (L, store) => {
+    ctx = await usualHistory(L, store);
+    await store.putLocal('foods', [Object.assign({}, ctx.F.banana, { thumb: PHOTO }),
+      Object.assign({}, ctx.F.cookie, { thumb: 'data:image/svg+xml;base64,PHN2Zz4=' })]);
+    await store.putLocal('entries', [L.makeEntry('t-ban', ctx.F.banana, 1, 'medium', L.localDateISO(), 'am_snack'),
+      L.makeEntry('t-cookie', ctx.F.cookie, 1, 'large', L.localDateISO(), 'late_snack'),
+      L.makeEntry('t-milk', ctx.F.milk, 1, 'cup', L.localDateISO(), 'breakfast')]);
+  });
+  const thumbOf = (root, id) => root.querySelector(`[data-thumb="${id}"]`);
+  // Day: every entry row has a 40 px slot; the banana shows its photo, others (and the unsafe one) the bowl
+  const day = $('#panel-day');
+  assert.equal(day.querySelectorAll('.item').length, day.querySelectorAll('.item .thumb').length);
+  assert.equal(thumbOf(day, 'f-banana').querySelector('img').src, PHOTO);
+  assert.ok(thumbOf(day, 'f-milk').querySelector('svg') && !thumbOf(day, 'f-milk').querySelector('img'));
+  assert.ok(!thumbOf(day, 'f-cookie').querySelector('img'), 'svg data URLs are not shown');
+  // Add list and basket
+  await click($('[data-action="add-open"][data-slot="am_snack"]'));
+  assert.equal(thumbOf($('#add-list'), 'f-banana').querySelector('img').src, PHOTO);
+  await click($('#add-list [data-id="f-banana"]')); await click($('#add-list [data-id="f-milk"]'));
+  await click($('#add-foot [data-action="basket-open"]'));
+  assert.equal(thumbOf($('#bk-list'), 'f-banana').querySelector('img').src, PHOTO);
+  assert.ok(!thumbOf($('#bk-list'), 'f-milk').querySelector('img'));
+  await click($('[data-action="sheet-close"]'));
+  // Foods list and food page
+  await click($('[data-tab="foods"]'));
+  assert.equal(thumbOf($('#food-list'), 'f-banana').querySelector('img').src, PHOTO);
+  await click($('#food-list [data-id="f-banana"]'));
+  assert.equal($('#ff-thumb img').src, PHOTO);
+  await input($('#ff-cal'), '110');
+  await click($('.screen-foot [type="submit"]'));
+  const get = async (id) => (await w.__store.all('foods')).find((f) => f.id === id);
+  assert.equal((await get('f-banana')).thumb, PHOTO, 'editing other fields keeps the photo');
+
+  // Picking a photo: fake bitmap (portrait) and canvas, since jsdom has neither
+  const draws = [];
+  w.createImageBitmap = async () => ({ width: 3000, height: 4000, close() {} });
+  w.HTMLCanvasElement.prototype.getContext = function () { return { fillRect() {}, drawImage(...a) { draws.push(a); } }; };
+  let made = 0;
+  w.HTMLCanvasElement.prototype.toDataURL = function (type, q) { made++; return 'data:' + type + ';base64,' + (q > 0.65 ? 'A'.repeat(25000) : 'QUJD' + made); };
+  const pick = async () => {
+    const fi = $('#photo-file');
+    Object.defineProperty(fi, 'files', { value: [new w.Blob(['x'], { type: 'image/jpeg' })], configurable: true });
+    fi.dispatchEvent(new w.Event('change', { bubbles: true })); await settle();
+  };
+  await click($('#food-list [data-id="f-milk"]'));
+  assert.match($('#ff-photo-links').textContent, /Add photo/);
+  await pick();
+  assert.deepEqual(draws[0].slice(1), [0, 500, 3000, 3000, 0, 0, 1500, 1500], 'centre square of a portrait photo');
+  const last = draws[draws.length - 1];
+  assert.deepEqual(last.slice(5), [0, 0, 120, 120]);
+  const newThumb = $('#ff-thumb img').src;
+  assert.match(newThumb, /^data:image\/webp;base64,QUJD/);
+  assert.match($('#ff-photo-links').textContent, /Replace photo.*Remove/);
+  await click($('.screen-foot [type="submit"]'));
+  assert.equal((await get('f-milk')).thumb, newThumb);
+  assert.ok((await get('f-milk')).thumb.length <= 20000);
+  // Remove
+  await click($('#food-list [data-id="f-milk"]'));
+  await click($('[data-action="photo-remove"]'));
+  assert.ok(!$('#ff-thumb img'));
+  await click($('.screen-foot [type="submit"]'));
+  assert.equal((await get('f-milk')).thumb, null);
+  // A pasted new food can get a photo before saving
+  await click($('[data-action="food-new"]')); await click($('[data-action="new-food"]'));
+  await input($('#ff-paste'), PIZZA_PASTE);
+  await pick();
+  await click($('.screen-foot [type="submit"]'));
+  const pizza = (await w.__store.all('foods')).find((f) => f.name === 'Spinach, Thin Crust Pizza');
+  assert.match(pizza.thumb, /^data:image\/webp/);
+});
+
 run().then(() => process.exit(process.exitCode || 0)); // the app keeps a sync timer running

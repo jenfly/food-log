@@ -22,6 +22,12 @@ create table public.foods (
 --   alter table public.foods add column recipe jsonb;
 alter table public.foods add column recipe jsonb;
 
+-- Added for food photos (Dec 16, 2026). Safe on a table that already has data; run it before
+-- releasing app version v17, since the app now sends `thumb` with every food:
+alter table public.foods
+  add column if not exists thumb text
+  check (thumb like 'data:image/%' and length(thumb) <= 20000);
+
 create table public.entries (
   id uuid primary key,
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,

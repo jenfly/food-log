@@ -35,6 +35,7 @@
 <!-- Outside the menu on purpose: the menu is re-rendered on every sync status change, and on a phone
      opening the file picker backgrounds the page, which starts a sync. A replaced input never reports the file. -->
 <input type="file" id="import-file" accept=".csv,text/csv" hidden>
+<input type="file" id="photo-file" accept="image/*" hidden>
 <div class="toast" id="toast" role="status"></div>
 <script src="logic.js"></script>
 <script src="db.js"></script>

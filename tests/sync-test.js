@@ -173,4 +173,26 @@ test('a different account signing in starts this device over from the cloud', as
   assert.equal(s.tables.foods.get('f11').user_id, 'u1');
 });
 
+test('photos sync: added offline, replaced and removed, and old rows without one still sync', async () => {
+  const s = createFakeSupabase(), a = device(s), b = device(s);
+  const P1 = 'data:image/webp;base64,AAAA', P2 = 'data:image/jpeg;base64,BBBB';
+  const old = food('f20', 'oatmeal'); delete old.thumb; // a row from before photos
+  await a.store.putLocal('foods', [old]);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().error, null);
+  s.setOffline(true); a.win.navigator.onLine = false;
+  await a.store.putLocal('foods', [Object.assign({}, (await byId(a.store, 'foods')).f20, { thumb: P1 })]);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().pending, 1);
+  s.setOffline(false); a.win.navigator.onLine = true;
+  await a.sync.syncNow(); await b.sync.syncNow();
+  assert.equal((await byId(b.store, 'foods')).f20.thumb, P1);
+  await b.store.putLocal('foods', [Object.assign({}, (await byId(b.store, 'foods')).f20, { thumb: P2 })]);
+  await b.sync.syncNow(); await a.sync.syncNow();
+  assert.equal((await byId(a.store, 'foods')).f20.thumb, P2);
+  await a.store.putLocal('foods', [Object.assign({}, (await byId(a.store, 'foods')).f20, { thumb: null })]);
+  await a.sync.syncNow(); await b.sync.syncNow();
+  assert.equal((await byId(b.store, 'foods')).f20.thumb, null);
+});
+
 run();

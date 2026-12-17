@@ -121,7 +121,7 @@
   // Columns this app sends to Supabase. user_id is filled by the database default and
   // updated_at by its trigger, so neither is sent.
   var COLUMNS = {
-    foods: ['id', 'name', 'brand', 'base_qty', 'base_unit', 'calories', 'nutrients', 'units', 'source', 'archived', 'created_at', 'deleted_at'],
+    foods: ['id', 'name', 'brand', 'base_qty', 'base_unit', 'calories', 'nutrients', 'units', 'source', 'archived', 'created_at', 'deleted_at', 'thumb'],
     entries: ['id', 'log_date', 'slot', 'food_id', 'food_name', 'qty', 'unit', 'calories', 'nutrients', 'created_at', 'deleted_at'],
     combos: ['id', 'name', 'items', 'created_at', 'deleted_at']
   };
@@ -151,8 +151,34 @@
       id: id, name: String(f.name).trim(), brand: f.brand ? String(f.brand).trim() : null,
       base_qty: f.base_qty, base_unit: String(f.base_unit).trim(), calories: f.calories,
       nutrients: cleanNutrients(f.nutrients), units: f.units || [], source: f.source || 'manual',
-      archived: false, created_at: t, updated_at: t, deleted_at: null
+      archived: false, created_at: t, updated_at: t, deleted_at: null, thumb: safeThumb(f.thumb)
     };
+  }
+
+  /* ---------- food photos ----------
+     `foods.thumb` is a small square photo as a data URL (null for none). The database allows at
+     most THUMB_MAX characters; only WebP, JPEG and PNG data URLs are ever shown. */
+  var THUMB_MAX = 20000;
+  var THUMB_SIZE = 120;
+  // The thumb if it is safe to show, otherwise null.
+  function safeThumb(v) {
+    return typeof v === 'string' && v.length <= THUMB_MAX && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+\/=]+$/.test(v) ? v : null;
+  }
+  // Square crop from the centre of a w x h picture: { sx, sy, size }.
+  function thumbCrop(w, h) {
+    var size = Math.min(w, h);
+    return { sx: Math.round((w - size) / 2), sy: Math.round((h - size) / 2), size: size };
+  }
+  // Encodes at quality 0.7, then lower, until the data URL fits. `encode(type, quality)` returns a
+  // data URL; WebP is used when the browser can make it (it says so by returning a WebP URL),
+  // otherwise JPEG. Returns null if nothing fits.
+  function pickThumb(encode) {
+    var type = /^data:image\/webp/.test(encode('image/webp', 0.7)) ? 'image/webp' : 'image/jpeg';
+    for (var q = 0.7; q > 0.05; q = Math.round((q - 0.1) * 10) / 10) {
+      var url = encode(type, q);
+      if (url.length <= THUMB_MAX && safeThumb(url)) return url;
+    }
+    return null;
   }
 
   // A new entry: copies the food's name and scaled nutrition so later food edits never change it.
@@ -664,6 +690,7 @@
     commonCombos: commonCombos, rankCombos: rankCombos, comboKey: comboKey, comboName: comboName, makeCombo: makeCombo, comboNamed: comboNamed,
     WHOLE_RECIPE: WHOLE_RECIPE, recipeTotals: recipeTotals, recipeFood: recipeFood, refreshRecipes: refreshRecipes, pushColumns: pushColumns,
     parsePasteFood: parsePasteFood, sameFood: sameFood, exportBackup: exportBackup, entriesCSV: entriesCSV,
+    THUMB_MAX: THUMB_MAX, THUMB_SIZE: THUMB_SIZE, safeThumb: safeThumb, thumbCrop: thumbCrop, pickThumb: pickThumb,
     PULL_OVERLAP_MS: PULL_OVERLAP_MS, pullSince: pullSince, pullQuery: pullQuery
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

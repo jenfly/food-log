@@ -367,4 +367,56 @@ test('recipe column is pushed only for recipe foods', () => {
   assert.ok(!L.pushColumns('entries', r).includes('recipe'));
 });
 
+/* ---------- food photos ---------- */
+const WEBP = 'data:image/webp;base64,UklGRhIAAABXRUJQVlA4';
+test('safeThumb accepts only small WebP, JPEG and PNG data URLs', () => {
+  assert.equal(L.safeThumb(WEBP), WEBP);
+  assert.equal(L.safeThumb('data:image/jpeg;base64,/9j/4AAQ=='), 'data:image/jpeg;base64,/9j/4AAQ==');
+  assert.equal(L.safeThumb('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
+  for (const bad of [null, undefined, '', 42, 'data:image/svg+xml;base64,PHN2Zz4=', 'javascript:alert(1)',
+    'https://example.com/a.jpg', 'data:image/png;base64,abc" onerror="x', 'data:text/html;base64,PGI+',
+    'data:image/webp;base64,' + 'A'.repeat(L.THUMB_MAX)]) assert.equal(L.safeThumb(bad), null, String(bad).slice(0, 40));
+});
+
+test('thumbCrop takes the centred square', () => {
+  assert.deepEqual(L.thumbCrop(3000, 4000), { sx: 0, sy: 500, size: 3000 });
+  assert.deepEqual(L.thumbCrop(4032, 3024), { sx: 504, sy: 0, size: 3024 });
+  assert.deepEqual(L.thumbCrop(120, 120), { sx: 0, sy: 0, size: 120 });
+});
+
+test('pickThumb: WebP at 0.7, lower quality until it fits, JPEG without WebP', () => {
+  const calls = [];
+  const fake = (webp, sizes) => (type, q) => {
+    calls.push([type, q]);
+    const t = type === 'image/webp' && !webp ? 'image/png' : type; // browsers without WebP return PNG
+    return 'data:' + t + ';base64,' + 'A'.repeat(sizes(q));
+  };
+  let url = L.pickThumb(fake(true, () => 8000));
+  assert.ok(url.startsWith('data:image/webp;base64,'));
+  calls.length = 0;
+  url = L.pickThumb(fake(true, (q) => (q > 0.45 ? 30000 : 9000)));
+  assert.ok(url.startsWith('data:image/webp') && url.length < L.THUMB_MAX);
+  assert.deepEqual(calls.map((c) => c[1]), [0.7, 0.7, 0.6, 0.5, 0.4]);
+  url = L.pickThumb(fake(false, () => 8000));
+  assert.ok(url.startsWith('data:image/jpeg;base64,'));
+  assert.equal(L.pickThumb(fake(true, () => 30000)), null);
+});
+
+test('thumb goes with the food row: new foods, old rows, server rows, JSON backup but not CSV', () => {
+  const f = L.makeFood('t1', { name: 'Apple', base_qty: 1, base_unit: 'medium', calories: 95 });
+  assert.equal(f.thumb, null);
+  assert.equal(L.makeFood('t2', { name: 'Pear', base_qty: 1, base_unit: 'medium', calories: 100, thumb: WEBP }).thumb, WEBP);
+  assert.equal(L.makeFood('t3', { name: 'Fig', base_qty: 1, base_unit: 'x', calories: 1, thumb: 'javascript:1' }).thumb, null);
+  const old = Object.assign({}, f); delete old.thumb; // saved before photos existed
+  assert.equal(L.toServerRow('foods', old).thumb, null);
+  const withPhoto = Object.assign({}, f, { thumb: WEBP });
+  assert.equal(L.toServerRow('foods', withPhoto).thumb, WEBP);
+  const e = L.makeEntry('e1', withPhoto, 1, 'medium', '2026-12-16', 'lunch');
+  assert.ok(!('thumb' in e), 'entries never copy the photo');
+  assert.equal(L.exportBackup({ foods: [withPhoto], entries: [e] }).foods[0].thumb, WEBP);
+  assert.ok(!L.entriesCSV([e], [withPhoto]).includes('data:image'));
+  const r = L.recipeFood(withPhoto, { servings: 2, items: [{ food_id: 't1', qty: 1, unit: 'medium' }] }, { t1: f });
+  assert.equal(r.thumb, WEBP, 'recipes keep their photo');
+});
+
 run();

@@ -10,6 +10,7 @@ Tables are created by [schema.sql](schema.sql).
 - Entries copy the food name, calories and nutrients, so editing a food never changes past days.
 - `combos.items` is `[{"food_id", "qty", "unit"}]`.
 - `foods.recipe` is `{"servings", "items": [{"food_id", "qty", "unit"}]}` for recipes and null otherwise. A recipe's calories and nutrients are per serving. The app sends the `recipe` column only on recipe foods, so ordinary foods still sync before the column exists.
+- `foods.thumb` is an optional photo: a 120 × 120 px square as a WebP (or JPEG) data URL of at most 20,000 characters, null for none. It is made on the device (centred square, quality 0.7, lower if it doesn't fit); the original photo is never stored. It syncs with the food (always sent, so the column must exist), is in the JSON backup but not the CSV, and is never copied into entries: lists look it up by `food_id`. Only `data:image/webp`, `jpeg` or `png` URLs are shown, set through `img.src`.
 - Nothing is hard-deleted. Set `deleted_at`, so the deletion syncs to other devices.
 
 

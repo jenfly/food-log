@@ -286,3 +286,19 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
 .combo-dirty{display:flex;align-items:center;gap:8px;margin:10px 0 2px;padding:8px 10px;border-radius:8px;background:var(--band);font-size:14px;color:var(--ink-soft);}
 .combo-dirty span{flex:1;}
 .combo-dirty[hidden]{display:none;}
+
+/* food photos: 40 px squares left of the name; the bowl placeholder keeps names lined up */
+.thumb{display:flex;align-items:center;justify-content:center;width:40px;height:40px;flex-shrink:0;border-radius:6px;overflow:hidden;background:var(--band);color:#B8B0A0;}
+.thumb svg{width:24px;height:24px;}
+.thumb img{display:block;width:100%;height:100%;object-fit:cover;}
+.item .thumb{margin-right:10px;}
+.item .swipe-content,.item.plain{min-height:48px;padding-top:4px;padding-bottom:4px;}
+.bgrid{grid-template-columns:40px 76px minmax(0,1fr) 72px;}
+.bgrid .thumb{grid-column:1;grid-row:1 / span 2;}
+.bgrid .n{grid-column:2 / span 2;}
+.ff-photo{display:flex;align-items:center;gap:6px;padding:12px 14px 0;}
+.thumb-btn{border:none;background:none;padding:0;cursor:pointer;border-radius:6px;}
+.thumb-btn:focus-visible{outline:2px solid var(--sage);outline-offset:2px;}
+#ff-photo-links{display:flex;align-items:center;}
+#ff-photo-links .link{font-size:14px;}
+#ff-photo-links .link.danger{display:inline;margin:0;}
