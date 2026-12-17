@@ -159,7 +159,7 @@
      `foods.thumb` is a small square photo as a data URL (null for none). The database allows at
      most THUMB_MAX characters; only WebP, JPEG and PNG data URLs are ever shown. */
   var THUMB_MAX = 20000;
-  var THUMB_SIZE = 120;
+  var THUMB_SIZE = 96;
   // The thumb if it is safe to show, otherwise null.
   function safeThumb(v) {
     return typeof v === 'string' && v.length <= THUMB_MAX && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+\/=]+$/.test(v) ? v : null;

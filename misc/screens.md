@@ -43,5 +43,5 @@ Everything being logged goes through the basket: searched foods, copied foods an
 
 - Searchable library with add, edit and archive. Tap a food to see its full nutrition.
 - Paste food, plus a manual form with the same fields.
-- Photos: each food can have a small photo, shown at 40 × 40 px left of the name in the Day list, Add, the basket, the Foods list and the food page. Foods without one show the same bowl placeholder, so names line up. On the food (or recipe) page, tap the thumbnail or "Add photo" to choose one with the camera or gallery; "Remove" takes it off. Nothing saves until Save.
+- Photos: each food can have a small photo, shown at 32 × 32 px (stored at 96 × 96 for sharp phone screens) left of the name in the Day list, Add, the basket, the Foods list and the food page. Foods without one show the same bowl placeholder, so names line up. On the food (or recipe) page, tap the thumbnail or "Add photo" to choose one with the camera or gallery; "Remove" takes it off. Nothing saves until Save.
 - A menu for sign-in, sync status, CSV import and export. Export gives a JSON backup of everything and a CSV of entries.

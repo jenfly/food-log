@@ -21,8 +21,8 @@
     plusCircle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="12" cy="12" r="10" stroke-width="1.8"/><path d="M12 7.5v9M7.5 12h9" stroke-width="2.4"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     basket: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-2 10a2 2 0 0 1-2 1.6H7A2 2 0 0 1 5 19L3 9z"/><path d="M8 9l3-5M16 9l-3-5"/></svg>',
-    // Placeholder for foods without a photo: a bowl with steam (drawn for this app).
-    bowl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12h17a8.5 7 0 0 1-17 0z"/><path d="M9.5 20.5h5"/><path d="M9.5 9c-.8-1 .8-2 0-3.5M14.5 9c-.8-1 .8-2 0-3.5"/></svg>'
+    // Placeholder for foods without a photo: a plain bowl (drawn for this app).
+    bowl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h17a8.5 7 0 0 1-17 0z"/><path d="M9.5 16.5h5"/></svg>'
   };
   function slotOptions(sel) {
     return L.SLOTS.map(function (s) { return '<option value="' + s + '"' + (s === sel ? ' selected' : '') + '>' + L.SLOT_LABELS[s] + '</option>'; }).join('');

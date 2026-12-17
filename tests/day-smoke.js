@@ -447,7 +447,7 @@ test('food photos: rows show photo or placeholder; add, keep, remove and paste w
   await pick();
   assert.deepEqual(draws[0].slice(1), [0, 500, 3000, 3000, 0, 0, 1500, 1500], 'centre square of a portrait photo');
   const last = draws[draws.length - 1];
-  assert.deepEqual(last.slice(5), [0, 0, 120, 120]);
+  assert.deepEqual(last.slice(5), [0, 0, 96, 96]);
   const newThumb = $('#ff-thumb img').src;
   assert.match(newThumb, /^data:image\/webp;base64,QUJD/);
   assert.match($('#ff-photo-links').textContent, /Replace photo.*Remove/);
