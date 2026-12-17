@@ -194,3 +194,31 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
 }
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto;}
 .toast button{background:none;border:none;color:#CFE0C6;font-weight:700;font-size:14px;margin-left:auto;cursor:pointer;padding:0;}
+
+/* ---------- food page ---------- */
+.ff .band-label{margin-top:6px;}
+.ff-paste{padding:12px 14px;background:var(--paper);border-bottom:1px solid var(--line);}
+.ff-paste label{font-size:12px;color:var(--ink-soft);display:block;margin-bottom:4px;}
+.ff-paste textarea{height:68px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;resize:vertical;}
+.ff-paste-row{display:flex;align-items:center;gap:10px;margin-top:8px;}
+.ff-paste-row .btn-plain{padding:6px 14px;}
+#ff-paste-msg{font-size:13px;color:var(--sage-deep);}
+#ff-paste-msg.err{color:var(--clay);}
+.ff-note{margin:12px 14px 0;padding:10px 12px;border-radius:8px;background:var(--band);font-size:14px;}
+.ff-note p{margin:0 0 4px;}
+.ff-note p:last-child{margin-bottom:0;}
+.ff-note.dup .form-actions{margin-top:8px;}
+.ff-main{padding:14px 14px 2px;}
+.ff-unit-row{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 14px;border-bottom:1px solid var(--line);font-size:14px;color:var(--ink-soft);}
+.ff-unit-row input{height:36px;}
+.ff-unit-row .u-name{flex:1.4;min-width:0;}
+.ff-unit-row .u-factor{flex:1;min-width:0;text-align:right;}
+.ff-unit-row .u-base{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ff-unit-row .ibtn svg{width:18px;height:18px;}
+.ff-addunit{display:flex;align-items:center;gap:8px;width:100%;height:44px;padding:0 14px;border:none;border-bottom:1px solid var(--line);background:none;font:inherit;font-size:14px;color:var(--sage-deep);cursor:pointer;}
+.ff-addunit svg{width:19px;height:19px;}
+.ff-nut{display:flex;align-items:center;gap:10px;min-height:44px;padding:3px 14px;border-bottom:1px solid var(--line);font-size:15px;}
+.ff-nut span:first-child{flex:1;}
+.ff-nut input{width:96px;height:36px;text-align:right;font-variant-numeric:tabular-nums;}
+.ff-nut .u{width:22px;font-size:13px;color:var(--ink-faint);}
+.menu-section .btn-block + .btn-block{margin-top:8px;}

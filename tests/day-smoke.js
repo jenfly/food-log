@@ -179,4 +179,62 @@ test('basket is kept on the device and clears with undo', async () => {
   assert.equal((await store.getMeta('basket')).items.length, 1);
 });
 
+const PIZZA_PASTE = fs.readFileSync(path.join(__dirname, 'fixtures/pizza-paste.json'), 'utf8');
+
+test('stage 4: the pasted pizza saves correctly and half a pizza logs as 450 calories', async () => {
+  let ctx;
+  const { $, click, input, entries, w } = await boot(async (L, store) => { ctx = await usualHistory(L, store); });
+  await click($('[data-tab="foods"]'));
+  await click($('[data-action="food-new"]'));
+  await input($('#ff-paste'), 'Here it is:\n```json\n' + PIZZA_PASTE + '```');
+  assert.equal($('#ff-name').value, 'Spinach, Thin Crust Pizza');
+  assert.equal($('#ff-cal').value, '900');
+  assert.equal($('#ff-n-sodium_mg').value, '1370');
+  assert.equal($('#ff-n-vitamin_d_iu').value, '', 'null stays blank');
+  await click($('.screen-foot [type="submit"]'));
+  const foods = await w.__store.all('foods');
+  const saved = foods.find((f) => f.name === 'Spinach, Thin Crust Pizza');
+  assert.ok(saved, 'saved');
+  assert.deepEqual([saved.brand, saved.base_qty, saved.base_unit, saved.calories, saved.source], ['Dr.Oetker', 1, 'pizza', 900, 'track_screenshot']);
+  assert.deepEqual(saved.nutrients, { fat_g: 42, sat_fat_g: 11, cholesterol_mg: 40, sodium_mg: 1370, carbs_g: 97, fiber_g: 9, sugars_g: 10,
+    protein_g: 28, potassium_mg: 1050, calcium_mg: 450, iron_mg: 7, phosphorus_mg: null, vitamin_d_iu: null });
+  // Half a pizza for dinner
+  await click($('[data-tab="day"]'));
+  await click($('[data-action="add-open"][data-slot="dinner"]'));
+  await input($('#add-search'), 'pizza');
+  await click($(`#add-list [data-id="${saved.id}"]`));
+  await click($('#add-foot [data-action="basket-open"]'));
+  await input($('[data-bk-qty]'), '0.5');
+  await click($('#bk-log'));
+  const e = (await entries()).find((x) => x.food_id === saved.id);
+  assert.deepEqual([e.qty, e.unit, e.calories, e.nutrients.protein_g, e.log_date], [0.5, 'pizza', 450, 14, ctx.today]);
+});
+
+test('pasting a food that exists offers to update it; bad JSON keeps the text', async () => {
+  const { $, click, input, w } = await boot(async (L, store) => { await usualHistory(L, store); });
+  await click($('[data-tab="foods"]'));
+  await click($('[data-action="food-new"]'));
+  await input($('#ff-paste'), '{"v": 1, "name": "Falafel",');
+  assert.match($('#ff-paste-msg').textContent, /valid JSON/);
+  assert.equal($('#ff-name').value, '');
+  await input($('#ff-paste'), JSON.stringify({ v: 1, name: 'falafel', brand: null, serving_qty: 3, serving_unit: 'pieces',
+    alt_qty: 60, alt_unit: 'g', calories: 200, protein_g: 8, notes: 'Two columns; used as sold' }));
+  assert.match($('#ff-notice').textContent, /Two columns/);
+  assert.match($('#ff-notice').textContent, /You already have Falafel/);
+  assert.equal($('#ff-units .u-name').value, 'g');
+  assert.equal($('#ff-units .u-factor').value, '0.05');
+  await click($('[data-action="ff-update-existing"]'));
+  await click($('.screen-foot [type="submit"]'));
+  const falafels = (await w.__store.all('foods')).filter((f) => /falafel/i.test(f.name));
+  assert.equal(falafels.length, 1, 'updated, not added');
+  assert.deepEqual([falafels[0].id, falafels[0].calories, falafels[0].nutrients.protein_g, falafels[0].units], ['f-falafel', 200, 8, [{ unit: 'g', factor: 0.05 }]]);
+  // A manual food with the same name is stopped once, then added on "Add another"
+  await click($('[data-action="food-new"]'));
+  await input($('#ff-name'), 'Banana'); await input($('#ff-qty'), '1'); await input($('#ff-unit'), 'small'); await input($('#ff-cal'), '90');
+  await click($('.screen-foot [type="submit"]'));
+  assert.ok($('[data-action="ff-add-anyway"]'));
+  await click($('[data-action="ff-add-anyway"]'));
+  assert.equal((await w.__store.all('foods')).filter((f) => /banana/i.test(f.name)).length, 2);
+});
+
 run().then(() => process.exit(process.exitCode || 0)); // the app keeps a sync timer running

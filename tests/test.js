@@ -148,6 +148,64 @@ test('sortFoods orders the Foods tab by most used, recently used or name', () =>
   assert.deepEqual(ids('name'), ['a', 'b', 'c', 'n', 'z']);
 });
 
+const PIZZA_PASTE = require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures/pizza-paste.json'), 'utf8');
+
+test('parsePasteFood reads the pizza example, fenced or not', () => {
+  for (const text of [PIZZA_PASTE, 'Here you go:\n```json\n' + PIZZA_PASTE + '```\n']) {
+    const r = L.parsePasteFood(text);
+    assert.equal(r.error, undefined);
+    assert.deepEqual(r.missing, []);
+    assert.equal(r.warning, null);
+    assert.equal(r.count, 1);
+    assert.deepEqual([r.food.name, r.food.brand, r.food.base_qty, r.food.base_unit, r.food.calories, r.food.source],
+      ['Spinach, Thin Crust Pizza', 'Dr.Oetker', 1, 'pizza', 900, 'track_screenshot']);
+    assert.equal(r.food.nutrients.sodium_mg, 1370);
+    assert.equal(r.food.nutrients.vitamin_d_iu, null);
+    assert.deepEqual(r.food.units, []);
+    const f = L.makeFood('p', r.food);
+    assert.equal(L.makeEntry('e', f, 0.5, 'pizza', '2026-12-16', 'dinner').calories, 450);
+  }
+});
+
+test('parsePasteFood: alt units, blanks for missing fields, bad JSON, several foods', () => {
+  const r = L.parsePasteFood(JSON.stringify({ v: 1, name: 'Rice crackers', brand: null, serving_qty: 20, serving_unit: 'g',
+    alt_qty: 3, alt_unit: 'crackers', calories: null, fat_g: '1.5', source: 'label_photo', notes: 'Check the fat' }));
+  assert.deepEqual(r.food.units, [{ unit: 'crackers', factor: 6.666667 }]);
+  assert.deepEqual(r.missing, ['calories']);
+  assert.equal(r.food.calories, null);
+  assert.equal(r.food.nutrients.fat_g, 1.5);
+  assert.equal(r.notes, 'Check the fat');
+  assert.equal(L.parsePasteFood('{"name": "x",').error, 'That isn’t valid JSON');
+  assert.ok(L.parsePasteFood('{"name": "x"}').warning, 'no v: 1');
+  const two = L.parsePasteFood('```json\n{"v":1,"name":"a"}\n```\n```json\n{"v":1,"name":"b"}\n```');
+  assert.equal(two.count, 2);
+  assert.equal(two.food.name, 'a');
+  assert.deepEqual(two.missing, ['amount', 'unit', 'calories']);
+});
+
+test('sameFood matches name and brand, ignoring case and spacing', () => {
+  const fs = [fd('a', 'Spinach, Thin Crust Pizza', { brand: 'Dr.Oetker' }), fd('b', 'banana'),
+    Object.assign(fd('c', 'gone'), { deleted_at: '2026-01-01' })];
+  assert.equal(L.sameFood(fs, ' spinach,  thin crust pizza', 'dr.oetker').id, 'a');
+  assert.equal(L.sameFood(fs, 'Spinach, Thin Crust Pizza', null), null);
+  assert.equal(L.sameFood(fs, 'Banana', ''), fs[1]);
+  assert.equal(L.sameFood(fs, 'banana', null, 'b'), null, 'skips the food being edited');
+  assert.equal(L.sameFood(fs, 'gone', null), null);
+});
+
+test('entriesCSV: live entries in date and meal order, quoted text, blank unknowns', () => {
+  const p = fd('p', 'Pizza, thin', { brand: 'Dr. "O"', calories: 900, nutrients: L.cleanNutrients({ fat_g: 42 }) });
+  const es = [en('2', p, '2026-12-16', 'dinner', 0.5), en('1', p, '2026-12-16', 'lunch', 1),
+    Object.assign(en('3', p, '2026-12-15', 'lunch'), { deleted_at: '2026-12-15T00:00:00Z' })];
+  const lines = L.entriesCSV(es, [p]).trim().split('\r\n');
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].split(',').slice(0, 8).join(','), 'Date,Meal,Food,Brand,Amount,Unit,Calories,Fat (g)');
+  assert.equal(lines[1], '2026-12-16,Lunch,"Pizza, thin","Dr. ""O""",1,piece,900,42' + ','.repeat(12));
+  assert.equal(lines[2], '2026-12-16,Dinner,"Pizza, thin","Dr. ""O""",0.5,piece,450,21' + ','.repeat(12));
+  const b = L.exportBackup({ foods: [p], entries: es }, '2026-12-16T00:00:00Z');
+  assert.deepEqual([b.app, b.v, b.foods.length, b.entries.length, b.combos.length], ['food-log', 1, 1, 3, 0]);
+});
+
 test('rescaleEntry scales the entry\'s own values and converts units', () => {
   const pb = fd('pb', 'pb', { base_qty: 32, base_unit: 'g', calories: 190, units: [{ unit: 'tbsp', factor: 15 }] });
   const e = Object.assign(en('1', pb, '2026-12-10', 'breakfast', 30, 'g'), { calories: 180, nutrients: Object.assign(L.cleanNutrients({}), { protein_g: 6 }) });

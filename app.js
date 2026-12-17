@@ -209,7 +209,7 @@
     if (ignorePop) { ignorePop = false; return; }
     if (sheetInHistory) { sheetInHistory = false; clearSheet(); }
   });
-  function clearSheet() { $('sheet-root').innerHTML = ''; sheetKind = null; pendingImport = null; openSwipe = null; document.body.classList.remove('sheet-open'); }
+  function clearSheet() { $('sheet-root').innerHTML = ''; sheetKind = null; foodDraft = null; pendingImport = null; openSwipe = null; document.body.classList.remove('sheet-open'); }
 
   function nutritionPanel(items) {
     return '<div class="nut-list">' + L.nutrientRows(L.sumNutrition(items)).map(function (r) {
@@ -438,24 +438,6 @@
       (archivedCount ? '<p class="count-line"><a href="#" data-action="toggle-archived">' + (view.showArchived ? 'Hide' : 'Show') + ' ' + archivedCount + ' archived</a></p>' : '');
   }
 
-  function openFoodForm(food) {
-    var f = food || { name: '', brand: '', base_qty: 1, base_unit: '', calories: '' };
-    var h = '<form id="food-form" autocomplete="off">' +
-      '<h2>' + (food ? 'Edit food' : 'New food') + '</h2>' +
-      '<div class="field"><label for="ff-name">Name</label><input type="text" id="ff-name" required value="' + esc(f.name) + '"></div>' +
-      '<div class="field"><label for="ff-brand">Brand</label><input type="text" id="ff-brand" value="' + esc(f.brand || '') + '"></div>' +
-      '<div class="field-row">' +
-      '<div class="field"><label for="ff-qty">Amount</label><input type="number" id="ff-qty" step="any" min="0" required value="' + esc(f.base_qty) + '"></div>' +
-      '<div class="field"><label for="ff-unit">Unit</label><input type="text" id="ff-unit" required value="' + esc(f.base_unit) + '"></div>' +
-      '<div class="field"><label for="ff-cal">Calories</label><input type="number" id="ff-cal" step="any" min="0" required inputmode="decimal" value="' + esc(f.calories) + '"></div>' +
-      '</div><div class="form-actions">' +
-      (food ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button><span class="spacer"></span>' : '') +
-      '<button type="button" class="btn-plain" data-action="sheet-close">Cancel</button>' +
-      '<button type="submit" class="btn-primary">Save</button></div></form>';
-    showSheet('food', h);
-    $('food-form').dataset.id = food ? food.id : '';
-    if (!food) $('ff-name').focus();
-  }
   // Close the open sheet (and drop the history entry it added).
   function closeSheet() {
     clearSheet(); editing = null; adding = null;
@@ -509,16 +491,136 @@
     }).catch(function (e) { toast('Import failed: ' + (e && e.message)); });
   }
 
-  function submitFoodForm(form) {
-    var name = $('ff-name').value.trim(), unit = $('ff-unit').value.trim();
+  /* ---------- food page: paste box, all fields, other units (paste rules in misc/paste-format.md) ---------- */
+  var foodDraft = null; // { id, source, dupOk } while the food page is open
+  function numVal(v) { return v === null || v === undefined ? '' : String(v); }
+  function openFoodForm(food) {
+    var f = food || { name: '', brand: '', base_qty: 1, base_unit: '', calories: '', nutrients: {}, units: [] };
+    foodDraft = { id: food ? food.id : '', source: food ? food.source : 'manual', dupOk: false };
+    var h = '<div class="screen-head"><button class="ibtn" data-action="sheet-close" aria-label="Close">' + ICON.close + '</button>' +
+      '<h2 id="ff-title">' + (food ? 'Edit food' : 'New food') + '</h2></div>' +
+      '<form id="food-form" class="screen-body ff" autocomplete="off" novalidate>';
+    if (!food) {
+      h += '<div class="ff-paste"><label for="ff-paste">Paste from Food label reader</label>' +
+        '<textarea id="ff-paste" rows="3" spellcheck="false"></textarea>' +
+        '<div class="ff-paste-row"><button type="button" class="btn-plain" data-action="paste-clipboard">Paste</button>' +
+        '<span id="ff-paste-msg"></span></div></div>';
+    }
+    h += '<div id="ff-notice"></div><div class="ff-main">' +
+      '<div class="field"><label for="ff-name">Name</label><input type="text" id="ff-name" value="' + esc(f.name) + '"></div>' +
+      '<div class="field"><label for="ff-brand">Brand</label><input type="text" id="ff-brand" value="' + esc(f.brand || '') + '"></div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label for="ff-qty">Amount</label><input type="number" id="ff-qty" step="any" min="0" inputmode="decimal" value="' + esc(numVal(f.base_qty)) + '"></div>' +
+      '<div class="field"><label for="ff-unit">Unit</label><input type="text" id="ff-unit" value="' + esc(f.base_unit) + '"></div>' +
+      '<div class="field"><label for="ff-cal">Calories</label><input type="number" id="ff-cal" step="any" min="0" inputmode="decimal" value="' + esc(numVal(f.calories)) + '"></div>' +
+      '</div></div>' +
+      '<div class="band-label">Other units</div><div id="ff-units"></div>' +
+      '<button type="button" class="ff-addunit" data-action="ff-add-unit">' + ICON.plusCircle + 'Add a unit</button>' +
+      '<div class="band-label">Nutrients</div><div class="ff-nuts">' +
+      L.NUTRIENTS.map(function (n) {
+        var v = f.nutrients ? f.nutrients[n.key] : null;
+        return '<label class="ff-nut" for="ff-n-' + n.key + '"><span>' + esc(n.label) + '</span>' +
+          '<input type="number" id="ff-n-' + n.key + '" data-nut="' + n.key + '" step="any" min="0" inputmode="decimal" value="' + esc(numVal(v)) + '">' +
+          '<span class="u">' + n.unit + '</span></label>';
+      }).join('') + '</div></form>' +
+      '<div class="screen-foot">' +
+      (food ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button>' : '') +
+      '<span></span><button type="submit" form="food-form" class="btn-primary">Save</button></div>';
+    showSheet('food', h, 'full');
+    renderUnitRows(f.units || []);
+  }
+  function renderUnitRows(units) {
+    var base = $('ff-unit').value.trim();
+    $('ff-units').innerHTML = units.map(function (u) {
+      return '<div class="ff-unit-row"><span>1</span><input type="text" class="u-name" aria-label="Unit" value="' + esc(u.unit) + '">' +
+        '<span>=</span><input type="number" class="u-factor" aria-label="Amount in the main unit" step="any" min="0" inputmode="decimal" value="' + esc(numVal(u.factor)) + '">' +
+        '<span class="u-base">' + esc(base) + '</span>' +
+        '<button type="button" class="ibtn" data-action="ff-remove-unit" aria-label="Remove unit">' + ICON.close + '</button></div>';
+    }).join('');
+  }
+  function readUnitRows() {
+    return Array.prototype.map.call(document.querySelectorAll('#ff-units .ff-unit-row'), function (r) {
+      return { unit: r.querySelector('.u-name').value.trim(), factor: r.querySelector('.u-factor').value.trim() };
+    });
+  }
+  function setNotice(html) { $('ff-notice').innerHTML = html; }
+  function dupNotice(existing) {
+    return '<div class="ff-note dup"><p>You already have <b>' + esc(existing.name) + '</b>' + (existing.brand ? ' (' + esc(existing.brand) + ')' : '') + '.</p>' +
+      '<div class="form-actions" style="justify-content:flex-start"><button type="button" class="btn-primary" data-action="ff-update-existing" data-id="' + esc(existing.id) + '">Update it</button>' +
+      '<button type="button" class="btn-plain" data-action="ff-add-anyway">Add another</button></div></div>';
+  }
+  // Fill the form from pasted text. Bad JSON leaves the text and the form as they are.
+  function applyPaste(text) {
+    var msg = $('ff-paste-msg');
+    if (!text.trim()) { msg.textContent = ''; return; }
+    var r = L.parsePasteFood(text);
+    if (r.error) { msg.textContent = r.error; msg.className = 'err'; return; }
+    var f = r.food;
+    $('ff-name').value = f.name || ''; $('ff-brand').value = f.brand || '';
+    $('ff-qty').value = numVal(f.base_qty); $('ff-unit').value = f.base_unit || ''; $('ff-cal').value = numVal(f.calories);
+    L.NUTRIENT_KEYS.forEach(function (k) { $('ff-n-' + k).value = numVal(f.nutrients[k]); });
+    renderUnitRows(f.units);
+    foodDraft.source = f.source; foodDraft.dupOk = false;
+    msg.className = '';
+    msg.textContent = 'Filled in' + (r.count > 1 ? ' the first of ' + r.count + ' foods' : '') + '. Check it, then Save.';
+    var notes = [];
+    if (r.missing.length) notes.push('Fill in ' + r.missing.join(', ') + '.');
+    if (r.warning) notes.push(r.warning + '.');
+    if (r.notes) notes.push('Notes: ' + r.notes);
+    var existing = L.sameFood(state.foods, f.name, f.brand);
+    setNotice((notes.length ? '<div class="ff-note">' + notes.map(function (n) { return '<p>' + esc(n) + '</p>'; }).join('') + '</div>' : '') +
+      (existing ? dupNotice(existing) : ''));
+  }
+  function submitFoodForm() {
+    var name = $('ff-name').value.trim(), unit = $('ff-unit').value.trim(), brand = $('ff-brand').value.trim() || null;
     var qty = parseFloat($('ff-qty').value), cal = parseFloat($('ff-cal').value);
     if (!name || !unit || !(qty > 0) || !(cal >= 0)) { toast('Fill in name, amount, unit and calories'); return; }
-    var brand = $('ff-brand').value.trim() || null;
-    var existing = form.dataset.id ? foodById(form.dataset.id) : null;
-    var row = existing
-      ? Object.assign({}, existing, { name: name, brand: brand, base_qty: qty, base_unit: unit, calories: cal })
-      : L.makeFood(uuid(), { name: name, brand: brand, base_qty: qty, base_unit: unit, calories: cal, source: 'manual' });
-    save('foods', [row]).then(function () { closeSheet(); renderFoods(); toast(existing ? 'Saved' : 'Added ' + name); });
+    var nutrients = {}, bad = null;
+    L.NUTRIENTS.forEach(function (n) {
+      var raw = $('ff-n-' + n.key).value.trim(), v = raw === '' ? null : parseFloat(raw);
+      if (raw !== '' && !(v >= 0)) bad = n.label;
+      nutrients[n.key] = raw === '' ? null : v;
+    });
+    if (bad) { toast(bad + ' must be a number or blank'); return; }
+    var units = [], seen = {};
+    readUnitRows().forEach(function (u) {
+      if (!u.unit && !u.factor) return;
+      var fct = parseFloat(u.factor);
+      if (!u.unit || !(fct > 0)) bad = bad || 'Each other unit needs a name and an amount';
+      else if (u.unit === unit || seen[u.unit]) bad = bad || u.unit + ' is listed twice';
+      else { seen[u.unit] = true; units.push({ unit: u.unit, factor: fct }); }
+    });
+    if (bad) { toast(bad); return; }
+    var existing = foodDraft.id ? foodById(foodDraft.id) : null;
+    if (!existing && !foodDraft.dupOk) {
+      var same = L.sameFood(state.foods, name, brand);
+      if (same) { setNotice(dupNotice(same)); $('food-form').scrollTop = 0; return; }
+    }
+    var fields = { name: name, brand: brand, base_qty: qty, base_unit: unit, calories: cal, nutrients: L.cleanNutrients(nutrients), units: units };
+    var row = existing ? Object.assign({}, existing, fields, { source: foodDraft.source || existing.source })
+      : L.makeFood(uuid(), Object.assign(fields, { source: foodDraft.source }));
+    save('foods', [row]).then(function () { closeSheet(); renderFoods(); toast(existing ? 'Saved ' + name : 'Added ' + name); });
+  }
+  function pasteFromClipboard() {
+    if (!navigator.clipboard || !navigator.clipboard.readText) { $('ff-paste').focus(); toast('Long-press the box to paste'); return; }
+    navigator.clipboard.readText().then(function (t) { $('ff-paste').value = t; applyPaste(t); })
+      .catch(function () { $('ff-paste').focus(); toast('Long-press the box to paste'); });
+  }
+
+  /* ---------- export ---------- */
+  function download(name, text, type) {
+    var url = URL.createObjectURL(new Blob([text], { type: type }));
+    var a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+  }
+  function exportJSON() {
+    download('food-log-backup-' + L.localDateISO() + '.json', JSON.stringify(L.exportBackup(state), null, 1), 'application/json');
+    toast('Exported ' + plural(L.live(state.foods).length, 'food') + ' and ' + plural(L.live(state.entries).length, 'entry', 'entries'));
+  }
+  function exportCSV() {
+    download('food-log-entries-' + L.localDateISO() + '.csv', L.entriesCSV(state.entries, state.foods), 'text/csv');
+    toast('Exported ' + plural(L.live(state.entries).length, 'entry', 'entries'));
   }
 
   /* ---------- menu + sync status ---------- */
@@ -562,7 +664,9 @@
         '<p class="menu-line" style="margin:8px 0 0">Same account as Meal Planner, Journal and Well Tended.</p>';
     }
     h += '</div><div class="menu-section"><p class="menu-title">Data</p>' +
-      '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button></div>' +
+      '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button>' +
+      '<button class="btn-plain btn-block" data-action="export-json">Export JSON backup</button>' +
+      '<button class="btn-plain btn-block" data-action="export-csv">Export entries CSV</button></div>' +
       '<p class="menu-line" id="app-version" style="margin:12px 0 0;font-size:11px">' + esc(appVersion) + '</p>';
     $('menu-panel').innerHTML = h;
   }
@@ -631,11 +735,23 @@
     else if (a === 'sign-out') { Sync.signOut(); renderMenu(); }
     else if (a === 'sync-now') Sync.syncNow();
     else if (a === 'import-pick') { var fi = $('import-file'); fi.value = ''; fi.click(); }
+    else if (a === 'export-json') { toggleMenu(false); exportJSON(); }
+    else if (a === 'export-csv') { toggleMenu(false); exportCSV(); }
+    else if (a === 'paste-clipboard') pasteFromClipboard();
+    else if (a === 'ff-add-unit') { var us = readUnitRows(); us.push({ unit: '', factor: '' }); renderUnitRows(us); var ns = document.querySelectorAll('#ff-units .u-name'); ns[ns.length - 1].focus(); }
+    else if (a === 'ff-remove-unit') el.closest('.ff-unit-row').remove();
+    else if (a === 'ff-add-anyway') { foodDraft.dupOk = true; setNotice(''); submitFoodForm(); }
+    else if (a === 'ff-update-existing') {
+      foodDraft.id = el.dataset.id; foodDraft.dupOk = true; setNotice('');
+      $('ff-title').textContent = 'Update food'; toast('Save to update it');
+    }
     else if (a === 'import-go') { el.disabled = true; runImport(); }
   });
   document.addEventListener('input', function (ev) {
     var t = ev.target;
     if (t.id === 'food-search') { view.foodQuery = t.value; renderFoods(true); }
+    else if (t.id === 'ff-paste') applyPaste(t.value);
+    else if (t.id === 'ff-unit') Array.prototype.forEach.call(document.querySelectorAll('#ff-units .u-base'), function (b) { b.textContent = t.value.trim(); });
     else if (t.id === 'add-search') { adding.query = t.value; renderAddList(); }
     else if (t.id === 'en-qty') updateEntryDraft();
     else if (t.dataset && t.dataset.bkQty) editBasketItem(t.dataset.bkQty, { qty: parseFloat(t.value) || 0 });
@@ -657,7 +773,7 @@
     else if (t.dataset && t.dataset.bkUnit) { t.previousElementSibling.textContent = t.value; editBasketItem(t.dataset.bkUnit, { unit: t.value }); }
   });
   document.addEventListener('submit', function (ev) {
-    if (ev.target.id === 'food-form') { ev.preventDefault(); submitFoodForm(ev.target); }
+    if (ev.target.id === 'food-form') { ev.preventDefault(); submitFoodForm(); }
   });
   // A day left open past midnight moves on to the new today when the app comes back.
   var lastToday = view.date;

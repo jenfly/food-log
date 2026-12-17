@@ -320,6 +320,89 @@
     });
   }
 
+  /* ---------- paste a food (format in misc/paste-format.md) ---------- */
+  var PASTE_SOURCES = ['track_screenshot', 'label_photo'];
+  function toNum(v) {
+    if (isNum(v)) return v;
+    if (typeof v === 'string' && v.trim() !== '' && isFinite(Number(v))) return Number(v);
+    return null;
+  }
+  function toText(v) { return typeof v === 'string' && v.trim() ? v.trim() : null; }
+  // Reads the Food label reader's JSON, with or without code fences. Returns
+  // { error } when it isn't JSON, otherwise { food, notes, missing, count, warning }:
+  // `food` has makeFood's fields with blanks (null) for anything missing, `missing` names the
+  // required form fields left blank, and `count` is how many foods were pasted (the first is used).
+  function parsePasteFood(text) {
+    text = String(text || '').trim();
+    if (!text) return { error: 'Nothing to read' };
+    var blocks = [], re = /```[a-zA-Z]*\s*([\s\S]*?)```/g, m;
+    while ((m = re.exec(text))) blocks.push(m[1].trim());
+    if (!blocks.length) blocks = [text];
+    var data = null;
+    try { data = JSON.parse(blocks[0]); } catch (e) {
+      var a = blocks[0].indexOf('{'), b = blocks[0].lastIndexOf('}');
+      if (a !== -1 && b > a) { try { data = JSON.parse(blocks[0].slice(a, b + 1)); } catch (e2) { data = null; } }
+    }
+    var count = blocks.length;
+    if (Array.isArray(data)) { count = Math.max(count, data.length); data = data[0]; }
+    if (!data || typeof data !== 'object') return { error: 'That isn’t valid JSON' };
+    var qty = toNum(data.serving_qty), altQty = toNum(data.alt_qty);
+    var unit = toText(data.serving_unit), altUnit = toText(data.alt_unit);
+    var nutrients = {};
+    NUTRIENT_KEYS.forEach(function (k) { nutrients[k] = toNum(data[k]); });
+    var units = [];
+    if (qty > 0 && altQty > 0 && altUnit && altUnit !== unit) units.push({ unit: altUnit, factor: Math.round(qty / altQty * 1e6) / 1e6 });
+    var food = {
+      name: toText(data.name), brand: toText(data.brand), base_qty: qty > 0 ? qty : null, base_unit: unit,
+      calories: toNum(data.calories), nutrients: nutrients, units: units,
+      source: PASTE_SOURCES.indexOf(data.source) !== -1 ? data.source : 'manual'
+    };
+    var missing = [];
+    if (!food.name) missing.push('name');
+    if (food.base_qty === null) missing.push('amount');
+    if (!food.base_unit) missing.push('unit');
+    if (food.calories === null || food.calories < 0) { food.calories = null; missing.push('calories'); }
+    return { food: food, notes: toText(data.notes), missing: missing, count: count,
+      warning: data.v === 1 ? null : 'This doesn’t say "v": 1, so check every field' };
+  }
+
+  // A live food with the same name and brand (case and spacing ignored), or null.
+  function sameFood(foods, name, brand, exceptId) {
+    var k = function (s) { return String(s || '').trim().toLowerCase().replace(/\s+/g, ' '); };
+    return foods.filter(function (f) {
+      return !f.deleted_at && f.id !== exceptId && k(f.name) === k(name) && k(f.brand) === k(brand);
+    })[0] || null;
+  }
+
+  /* ---------- export ---------- */
+  // JSON backup: every row, including archived and deleted ones, so nothing is lost.
+  function exportBackup(data, now) {
+    return { app: 'food-log', v: 1, exported_at: now || nowISO(), foods: data.foods, entries: data.entries, combos: data.combos || [] };
+  }
+  function csvCell(v) {
+    if (v === null || v === undefined) return '';
+    var s = String(v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  // CSV of live entries, oldest first, in meal order; blank cells for missing nutrients.
+  function entriesCSV(entries, foods) {
+    var brand = {};
+    foods.forEach(function (f) { brand[f.id] = f.brand; });
+    var head = ['Date', 'Meal', 'Food', 'Brand', 'Amount', 'Unit', 'Calories'].concat(NUTRIENTS.map(function (n) { return n.label + ' (' + n.unit + ')'; }));
+    var rows = live(entries).sort(function (a, b) {
+      if (a.log_date !== b.log_date) return a.log_date < b.log_date ? -1 : 1;
+      var sa = SLOTS.indexOf(a.slot), sb = SLOTS.indexOf(b.slot);
+      if (sa !== sb) return sa - sb;
+      return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0;
+    }).map(function (e) {
+      var n = e.nutrients || {};
+      return [e.log_date, SLOT_LABELS[e.slot], e.food_name, brand[e.food_id], e.qty, e.unit, round2(e.calories)]
+        .concat(NUTRIENT_KEYS.map(function (k) { return isNum(n[k]) ? round2(n[k]) : null; }));
+    });
+    return [head].concat(rows).map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n';
+  }
+  function round2(v) { return Math.round(v * 100) / 100; }
+
   var api = {
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
@@ -331,6 +414,7 @@
     slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, sortFoods: sortFoods, FOOD_SORTS: FOOD_SORTS, rescaleEntry: rescaleEntry,
     emptyBasket: emptyBasket, basketAdd: basketAdd, basketLines: basketLines, basketToEntries: basketToEntries,
     fmtAmount: fmtAmount, nutrientRows: nutrientRows,
+    parsePasteFood: parsePasteFood, sameFood: sameFood, exportBackup: exportBackup, entriesCSV: entriesCSV,
     PULL_OVERLAP_MS: PULL_OVERLAP_MS, pullSince: pullSince, pullQuery: pullQuery
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
