@@ -195,4 +195,31 @@ test('photos sync: added offline, replaced and removed, and old rows without one
   assert.equal((await byId(b.store, 'foods')).f20.thumb, null);
 });
 
+test('a 3-item basket keeps its order after a sync round trip and a copy', async () => {
+  const s = createFakeSupabase(), a = device(s), b = device(s);
+  const foods = [food('ft', 'toast'), food('fe', 'egg'), food('fc', 'coffee')];
+  const byFood = Object.fromEntries(foods.map((f) => [f.id, f]));
+  const basket = { date: '2026-12-16', slot: 'breakfast', items: foods.map((f) => ({ key: f.id, food_id: f.id, qty: 1, unit: 'piece' })) };
+  // same millisecond base as a real tap; ids random, so getAll() order says nothing
+  const entries = L.basketToEntries(basket, byFood, () => crypto.randomUUID(), '2026-12-16T15:00:00.000Z');
+  await a.store.putLocal('foods', foods);
+  await a.store.putLocal('entries', entries);
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  const meal = async (dev, date) => L.entriesForDay(await dev.store.all('entries'), date).breakfast;
+  const names = (es) => es.map((e) => e.food_name);
+  const onB = await meal(b, '2026-12-16');
+  assert.equal(onB[0].created_at, '2026-12-16T15:00:00+00:00', 'server format came back');
+  assert.deepEqual(names(onB), ['toast', 'egg', 'coffee']);
+  assert.deepEqual(names(await meal(a, '2026-12-16')), ['toast', 'egg', 'coffee']);
+  // copy the meal on b into its basket and log it to another day
+  const copy = L.basketAdd(L.emptyBasket(), onB.map((e) => ({ key: e.id, food_id: e.food_id, qty: e.qty, unit: e.unit })),
+    { kind: 'copy', slot: 'breakfast', today: '2026-12-17', nowSlot: 'lunch' });
+  await b.store.putLocal('entries', L.basketToEntries(copy, byFood, () => crypto.randomUUID(), '2026-12-17T15:00:00.000Z'));
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.deepEqual(names(await meal(a, '2026-12-17')), ['toast', 'egg', 'coffee']);
+});
+
 run();

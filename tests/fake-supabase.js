@@ -14,7 +14,11 @@ function createFakeSupabase(opts = {}) {
     clock += 1000; micro = (micro + 1) % 1000;
     return new Date(clock).toISOString().replace('Z', String(micro).padStart(3, '0') + '+00:00');
   }
-  function res(status, body) {
+  // How Postgres sends a timestamptz back: "+00:00", trailing zeros of the fraction dropped.
+  function pgTime(iso) {
+    return new Date(iso).toISOString().replace(/\.?0*Z$/, '+00:00');
+  }
+    function res(status, body) {
     const text = body === undefined ? '' : JSON.stringify(body);
     return { ok: status >= 200 && status < 300, status, text: async () => text, json: async () => JSON.parse(text || '{}') };
   }
@@ -51,7 +55,9 @@ function createFakeSupabase(opts = {}) {
       }
       for (const r of rows) {
         const old = table.get(r.id);
-        table.set(r.id, Object.assign({}, old || {}, r, { user_id: user, updated_at: t }));
+        const row = Object.assign({}, old || {}, r, { user_id: user, updated_at: t });
+        if (row.created_at) row.created_at = pgTime(row.created_at);
+        table.set(r.id, row);
       }
       return res(201);
     }

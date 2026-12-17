@@ -598,6 +598,7 @@
     var h = '<h2>Import from Track</h2><div class="list">' +
       line('New foods', r.newFoods.length.toLocaleString('en-US') + (r.skipped.foods ? ' <span class="row-sub">(' + r.skipped.foods + ' already here)</span>' : '')) +
       line('New entries', r.newEntries.length.toLocaleString('en-US') + (r.skipped.entries ? ' <span class="row-sub">(' + r.skipped.entries.toLocaleString('en-US') + ' already here)</span>' : ''));
+    if (r.reorder.length) h += line('Entries to reorder', r.reorder.length.toLocaleString('en-US'));
     if (r.newEntries.length) {
       h += line('Days', days.toLocaleString('en-US')) +
         line('From', esc(shortDate(dates[0]))) + line('To', esc(shortDate(dates[dates.length - 1]))) +
@@ -608,7 +609,7 @@
       h += '<p class="menu-line err" style="margin-top:12px">' + r.problems.length + ' lines could not be read and will be left out:</p>' +
         '<p class="menu-line">' + r.problems.slice(0, 8).map(esc).join('<br>') + (r.problems.length > 8 ? '<br>…' : '') + '</p>';
     }
-    var n = r.newFoods.length + r.newEntries.length;
+    var n = r.newFoods.length + r.newEntries.length + r.reorder.length;
     h += '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn-plain" data-action="sheet-close">Cancel</button>' +
       '<button type="button" class="btn-primary" data-action="import-go"' + (n ? '' : ' disabled') + '>' +
       (n ? 'Import' : 'Nothing new to import') + '</button></div>';
@@ -620,12 +621,14 @@
     if (!r) return;
     pendingImport = null;
     // Foods first, so every entry points to a food that exists.
-    save('foods', r.newFoods).then(function () { return save('entries', r.newEntries); }).then(function () {
+    // Reordered entries change only created_at (Importer keeps every other field as it is here).
+    save('foods', r.newFoods).then(function () { return save('entries', r.newEntries.concat(r.reorder)); }).then(function () {
       closeSheet();
       var last = r.newEntries.map(function (e) { return e.log_date; }).sort().pop();
       if (last) view.date = last;
       setTab('day');
-      toast('Imported ' + r.newFoods.length + ' foods and ' + r.newEntries.length.toLocaleString('en-US') + ' entries');
+      toast('Imported ' + r.newFoods.length + ' foods and ' + r.newEntries.length.toLocaleString('en-US') + ' entries' +
+        (r.reorder.length ? ', reordered ' + r.reorder.length.toLocaleString('en-US') : ''));
     }).catch(function (e) { toast('Import failed: ' + (e && e.message)); });
   }
 

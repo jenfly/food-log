@@ -1,9 +1,10 @@
 /* Food Log: Track CSV import. Pure (no DOM, no storage), so tests run it in Node against the real
    export. Rules are in misc/import.md. Loaded as a classic script (window.Importer) or require()d.
 
-   importCSV(text, existing) resolves to { foods, entries, newFoods, newEntries, skipped, problems }:
+   importCSV(text, existing) resolves to { foods, entries, newFoods, newEntries, reorder, skipped, problems }:
      foods/entries         every row the file describes, with stable ids
      newFoods/newEntries   only the ones this device doesn't already have
+     reorder               live entries already here whose created_at the file corrects (only that changes)
    `existing` = { foods: [...], entries: [...] } currently on the device (including deleted rows,
    so an entry deleted after import doesn't come back on a second import). */
 (function (root) {
@@ -66,6 +67,12 @@
     var p = {};
     fmt.formatToParts(d).forEach(function (x) { p[x.type] = x.value; });
     return { date: p.year + '-' + p.month + '-' + p.day, hour: Number(p.hour) + Number(p.minute) / 60 };
+  }
+
+  // 'YYYY-MM-DD HH:MM:SS' in UTC -> ms since 1970, or null if blank or unreadable.
+  function utcMs(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(s || '').trim());
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) : null;
   }
 
   /* ---------- ids ---------- */
@@ -169,7 +176,7 @@
     var foodById = {};
     (existing.foods || []).forEach(function (f) { foodById[f.id] = f; });
     var haveEntry = {};
-    (existing.entries || []).forEach(function (e) { haveEntry[e.id] = true; });
+    (existing.entries || []).forEach(function (e) { haveEntry[e.id] = e; });
 
     var seen = {};
     var entryKeys = rows.map(function (r) {
@@ -195,20 +202,29 @@
         foodRows.push(row);
         if (!old) newFoods.push(row);
       });
-      var entryRows = [], newEntries = [];
+      var entryRows = [], newEntries = [], reorder = [], nowMs = Date.parse(now);
       rows.forEach(function (r, i) {
         var food = byKey[foodKey(r.name, r.brand)];
+        // Created At plus the row's position in ms, so a meal keeps the file's order
+        // (rows logged together share one Created At).
+        var made = utcMs(r.created);
+        var created = new Date((made === null ? nowMs : made) + i).toISOString();
         // Rule 8: values come straight from the CSV, not recalculated.
         var e = {
           id: ids[1][i], log_date: r.date, slot: r.slot, food_id: food.id, food_name: r.name,
           qty: r.qty, unit: r.unit, calories: r.calories, nutrients: r.nutrients,
-          created_at: now, updated_at: now, deleted_at: null
+          created_at: created, updated_at: now, deleted_at: null
         };
         entryRows.push(e);
-        if (!haveEntry[e.id]) newEntries.push(e);
+        var old = haveEntry[e.id];
+        if (!old) newEntries.push(e);
+        // Already here: repair only its order, from a real Created At, and never touch deleted rows.
+        else if (made !== null && !old.deleted_at && Date.parse(old.created_at) !== Date.parse(created)) {
+          reorder.push(Object.assign({}, old, { created_at: created }));
+        }
       });
       return {
-        foods: foodRows, entries: entryRows, newFoods: newFoods, newEntries: newEntries,
+        foods: foodRows, entries: entryRows, newFoods: newFoods, newEntries: newEntries, reorder: reorder,
         skipped: { foods: foodRows.length - newFoods.length, entries: entryRows.length - newEntries.length },
         problems: read.problems
       };

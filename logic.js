@@ -225,11 +225,19 @@
 
   function live(rows) { return rows.filter(function (r) { return !r.deleted_at; }); }
 
+  // Entry order within a meal: created_at as a time (the server sends it back as "+00:00", not
+  // "Z"), then id, so rows with the same time come out the same on every device.
+  function byCreated(a, b) {
+    var ta = Date.parse(a.created_at) || 0, tb = Date.parse(b.created_at) || 0;
+    if (ta !== tb) return ta - tb;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  }
+
   function entriesForDay(entries, iso) {
     var bySlot = {};
     SLOTS.forEach(function (s) { bySlot[s] = []; });
     live(entries).forEach(function (e) { if (e.log_date === iso && bySlot[e.slot]) bySlot[e.slot].push(e); });
-    SLOTS.forEach(function (s) { bySlot[s].sort(function (a, b) { return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0; }); });
+    SLOTS.forEach(function (s) { bySlot[s].sort(byCreated); });
     return bySlot;
   }
 
@@ -263,7 +271,7 @@
     var best = null;
     entries.forEach(function (e) {
       if (e.deleted_at || e.food_id !== food.id) return;
-      if (!best || e.log_date > best.log_date || (e.log_date === best.log_date && e.created_at > best.created_at)) best = e;
+      if (!best || e.log_date > best.log_date || (e.log_date === best.log_date && byCreated(e, best) > 0)) best = e;
     });
     if (best && unitFactor(food, best.unit) !== null) return { qty: best.qty, unit: best.unit };
     return { qty: food.base_qty, unit: food.base_unit };
@@ -358,9 +366,13 @@
     });
   }
 
+  // One base time, plus each item's position in ms, so the meal keeps the basket's order.
   function basketToEntries(basket, foodsById, newId, now) {
-    return basket.items.map(function (it) {
-      return makeEntry(newId(), foodsById[it.food_id], it.qty, it.unit, basket.date, basket.slot, now);
+    var base = Date.parse(now || nowISO());
+    return basket.items.map(function (it, i) {
+      var e = makeEntry(newId(), foodsById[it.food_id], it.qty, it.unit, basket.date, basket.slot, now);
+      e.created_at = new Date(base + i).toISOString();
+      return e;
     });
   }
 
@@ -455,7 +467,7 @@
       if (a.log_date !== b.log_date) return a.log_date < b.log_date ? -1 : 1;
       var sa = SLOTS.indexOf(a.slot), sb = SLOTS.indexOf(b.slot);
       if (sa !== sb) return sa - sb;
-      return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0;
+      return byCreated(a, b);
     }).map(function (e) {
       var n = e.nutrients || {};
       return [e.log_date, SLOT_LABELS[e.slot], e.food_name, brand[e.food_id], e.qty, e.unit, round2(e.calories)]
@@ -558,7 +570,7 @@
       if (!m) { m = byKey[k] = { date: e.log_date, slot: e.slot, entries: [], set: {} }; out.push(m); }
       m.entries.push(e); m.set[e.food_id] = true;
     });
-    out.forEach(function (m) { m.entries.sort(function (a, b) { return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0; }); });
+    out.forEach(function (m) { m.entries.sort(byCreated); });
     return out;
   }
 
@@ -711,7 +723,7 @@
     localDateISO: localDateISO, parseISODate: parseISODate, addDays: addDays, dayLabel: dayLabel, dayParts: dayParts,
     fmtCal: fmtCal, fmtQty: fmtQty,
     COLUMNS: COLUMNS, TABLES: TABLES, toServerRow: toServerRow, makeFood: makeFood, makeEntry: makeEntry,
-    live: live, entriesForDay: entriesForDay,
+    live: live, byCreated: byCreated, entriesForDay: entriesForDay, mealsOf: mealsOf,
     slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, sortFoods: sortFoods, FOOD_SORTS: FOOD_SORTS, rescaleEntry: rescaleEntry,
     emptyBasket: emptyBasket, basketAdd: basketAdd, basketLines: basketLines, basketToEntries: basketToEntries,
     fmtAmount: fmtAmount, nutrientRows: nutrientRows,

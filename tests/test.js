@@ -85,10 +85,10 @@ test('toServerRow sends only known columns, with defaults', () => {
 
 test('entriesForDay groups by slot, skips deleted and other days', () => {
   const rows = [
-    { id: 'a', log_date: '2026-12-16', slot: 'lunch', created_at: '2', deleted_at: null },
-    { id: 'b', log_date: '2026-12-16', slot: 'lunch', created_at: '1', deleted_at: null },
-    { id: 'c', log_date: '2026-12-16', slot: 'dinner', created_at: '1', deleted_at: '2026-12-16' },
-    { id: 'd', log_date: '2026-12-15', slot: 'dinner', created_at: '1', deleted_at: null }
+    { id: 'a', log_date: '2026-12-16', slot: 'lunch', created_at: '2026-12-16T20:00:00.002Z', deleted_at: null },
+    { id: 'b', log_date: '2026-12-16', slot: 'lunch', created_at: '2026-12-16T20:00:00.001Z', deleted_at: null },
+    { id: 'c', log_date: '2026-12-16', slot: 'dinner', created_at: '2026-12-16T20:00:00.001Z', deleted_at: '2026-12-16' },
+    { id: 'd', log_date: '2026-12-15', slot: 'dinner', created_at: '2026-12-16T20:00:00.001Z', deleted_at: null }
   ];
   const g = L.entriesForDay(rows, '2026-12-16');
   assert.deepEqual(g.lunch.map((e) => e.id), ['b', 'a']);
@@ -268,8 +268,44 @@ test('basket logs entries from the food\'s current nutrition', () => {
   const lines = L.basketLines(b, { p: pizza });
   assert.equal(lines[0].scaled.calories, 450);
   let n = 0;
-  const es = L.basketToEntries(b, { p: pizza }, () => 'id' + (++n), 'T');
+  const es = L.basketToEntries(b, { p: pizza }, () => 'id' + (++n), '2026-12-15T02:00:00.000Z');
   assert.deepEqual([es[0].id, es[0].log_date, es[0].slot, es[0].calories], ['id1', '2026-12-15', 'dinner', 450]);
+});
+
+test('byCreated compares times, not strings, then id', () => {
+  const s = (rows) => rows.slice().sort(L.byCreated).map((r) => r.id);
+  // "+00:00" from the server against "Z" from this device; "00+" sorts before "00.5" as text
+  assert.deepEqual(s([{ id: 'x', created_at: '2026-12-16T20:00:00.5+00:00' }, { id: 'y', created_at: '2026-12-16T20:00:00.100Z' }]), ['y', 'x']);
+  assert.deepEqual(s([{ id: 'b', created_at: '2026-12-16T20:00:00Z' }, { id: 'a', created_at: '2026-12-16T20:00:00.000+00:00' }]), ['a', 'b'], 'same time: by id');
+});
+
+test('a 3-item basket keeps its order with random ids, and copying the meal keeps it too', () => {
+  const foods = { t: fd('t', 'toast'), e: fd('e', 'egg'), c: fd('c', 'coffee') };
+  const items = ['t', 'e', 'c'].map((id) => ({ key: 'k' + id, food_id: id, qty: 1, unit: 'piece' }));
+  const order = (g) => g.map((e) => e.food_id);
+  for (let run = 0; run < 20; run++) {
+    const b = { date: '2026-12-16', slot: 'breakfast', items };
+    const es = L.basketToEntries(b, foods, () => crypto.randomUUID(), '2026-12-16T15:00:00.000Z');
+    assert.deepEqual(es.map((e) => e.created_at), ['2026-12-16T15:00:00.000Z', '2026-12-16T15:00:00.001Z', '2026-12-16T15:00:00.002Z']);
+    const shuffled = es.slice().sort(() => Math.random() - 0.5);
+    const meal = L.entriesForDay(shuffled, '2026-12-16').breakfast;
+    assert.deepEqual(order(meal), ['t', 'e', 'c']);
+    assert.deepEqual(order(L.mealsOf(shuffled)[0].entries), ['t', 'e', 'c']);
+    // copy the meal (as app.js does): Day order into the basket, then log it again
+    const copy = L.basketAdd(L.emptyBasket(), meal.map((e) => ({ key: e.id, food_id: e.food_id, qty: e.qty, unit: e.unit })),
+      { kind: 'copy', slot: 'breakfast', today: '2026-12-17', nowSlot: 'lunch' });
+    assert.deepEqual(copy.items.map((it) => it.food_id), ['t', 'e', 'c']);
+    const again = L.basketToEntries(copy, foods, () => crypto.randomUUID(), '2026-12-17T15:00:00.000Z');
+    assert.deepEqual(order(L.entriesForDay(again.slice().reverse(), '2026-12-17').breakfast), ['t', 'e', 'c']);
+  }
+});
+
+test('editing an entry keeps its created_at', () => {
+  const egg = fd('e', 'egg', { calories: 70 });
+  const e = L.makeEntry('x', egg, 1, 'piece', '2026-12-16', 'breakfast', '2026-12-16T15:00:00.002Z');
+  const d = L.rescaleEntry(e, egg, 2, 'piece');
+  assert.equal(d.calories, 140);
+  assert.equal(d.created_at, '2026-12-16T15:00:00.002Z');
 });
 
 test('nutrientRows marks partial and missing totals', () => {

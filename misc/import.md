@@ -27,6 +27,7 @@ The import reads `foods.csv` through a file picker and creates 124 foods and 1,0
 - Entry IDs hash the local date, meal slot, food name, brand, quantity, unit and which repeat of that line it is, not the whole raw row. `Created At` is left out so the catch-up CSV (made from screenshots, repeating Dec 13) matches export rows and skips them.
 - Food IDs hash name + brand (case-insensitive). If a food with the same name and brand is already on the device (e.g. pasted), entries attach to it instead of creating a second food.
 - Rows already on the device are skipped even if deleted since, so a re-import never brings back a deleted entry.
+- An entry's `created_at` is the row's `Created At` plus its row index in ms (import time plus index when blank), so foods logged together keep the file's order. Re-importing updates only `created_at` on live entries already here whose value differs (rows with a `Created At` only); the preview shows how many will be reordered.
 - For the three foods with alternative units, the base row is the largest-quantity row in the base unit.
 - The two October rows an hour off (22:00 and 18:00 local) land in late snack and dinner.
 

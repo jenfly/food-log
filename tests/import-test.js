@@ -79,6 +79,45 @@ test('a catch-up row for the same day, meal and amount matches the export row', 
   const exp = await I.importCSV(csv('apple,,1,"medium (3"" dia)",94.64,0.31,0.05,0,1.82,25.13,4.37,18.91,0.47,194.74,20.02,2026-12-13 20:00:00,2026-12-13 20:05:00'));
   const catchUp = await I.importCSV(csv('apple,,1,"medium (3"" dia)",95,,,,,,,,,,,2026-12-13 20:00:00,'), exp);
   assert.equal(catchUp.newEntries.length, 0);
+  assert.equal(catchUp.reorder.length, 0, 'a blank Created At never reorders');
+});
+
+test('entries keep the file\'s order: Created At plus the row index in ms', async () => {
+  const r = await I.importCSV(csv(
+    'toast,,1,slice,80,,,,,,,,,,,2026-12-10 15:00:00,2026-12-10 16:05:00',
+    'egg,,1,large,70,,,,,,,,,,,2026-12-10 15:00:00,2026-12-10 16:05:00',
+    'coffee,,1,cup,5,,,,,,,,,,,2026-12-10 15:00:00,2026-12-10 16:05:00',
+    'apple,,1,medium,95,,,,,,,,,,,2026-12-10 22:00:00,'), {}, { now: '2026-12-16T10:00:00.000Z' });
+  assert.deepEqual(r.entries.map((e) => e.created_at),
+    ['2026-12-10T16:05:00.000Z', '2026-12-10T16:05:00.001Z', '2026-12-10T16:05:00.002Z', '2026-12-16T10:00:00.003Z']);
+  const shuffled = r.entries.slice().sort((a, b) => (a.id < b.id ? -1 : 1));
+  assert.deepEqual(L.entriesForDay(shuffled, '2026-12-10').breakfast.map((e) => e.food_name), ['toast', 'egg', 'coffee']);
+});
+
+test('re-importing fixes the order of entries already here, changing nothing else', async () => {
+  const text = csv(
+    'toast,,1,slice,80,,,,,,,,,,,2026-12-10 15:00:00,2026-12-10 16:05:00',
+    'egg,,1,large,70,,,,,,,,,,,2026-12-10 15:00:00,2026-12-10 16:05:00',
+    'coffee,,1,cup,5,,,,,,,,,,,2026-12-10 15:00:00,2026-12-10 16:05:00',
+    'tea,,1,cup,2,,,,,,,,,,,2026-12-10 20:00:00,2026-12-10 20:01:00');
+  const fresh = await I.importCSV(text);
+  // As the old importer left them: one shared created_at, then the user edited, deleted and synced.
+  const old = fresh.entries.map((e) => Object.assign({}, e, { created_at: '2026-12-15T09:00:00.000Z', updated_at: '2026-12-15T09:00:00+00:00' }));
+  old[1].qty = 2; old[1].calories = 140;                           // edited egg
+  old[3].deleted_at = '2026-12-15T10:00:00Z';                      // deleted tea
+  const r = await I.importCSV(text, { foods: fresh.foods, entries: old }, { now: '2026-12-16T10:00:00.000Z' });
+  assert.equal(r.newFoods.length + r.newEntries.length, 0, 'no rows added');
+  assert.equal(r.reorder.length, 3, 'deleted entries are left alone');
+  r.reorder.forEach((e) => {
+    const was = old.find((o) => o.id === e.id);
+    assert.deepEqual(Object.assign({}, e, { created_at: was.created_at }), was, 'only created_at changes');
+    assert.equal(e.deleted_at, null);
+  });
+  assert.equal(r.reorder.find((e) => e.food_name === 'egg').qty, 2, 'edit kept');
+  const after = old.map((o) => r.reorder.find((e) => e.id === o.id) || o).sort((a, b) => (a.id < b.id ? -1 : 1));
+  assert.deepEqual(L.entriesForDay(after, '2026-12-10').breakfast.map((e) => e.food_name), ['toast', 'egg', 'coffee']);
+  const third = await I.importCSV(text, { foods: fresh.foods, entries: after });
+  assert.equal(third.reorder.length, 0, 'a second re-import has nothing left to fix');
 });
 
 test('bad lines are reported, not imported', async () => {
