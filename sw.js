@@ -2,7 +2,7 @@
    Bump VERSION whenever any cached file changes, and add new files to SHELL.
    On activate it deletes only its own old caches (food-log-*): other apps on jenfly.github.io
    share this origin's cache storage. Supabase requests are never cached. */
-var VERSION = 'v18';
+var VERSION = 'v19';
 var CACHE = 'food-log-' + VERSION;
 var SHELL = ['./', 'index.html', 'styles.css', 'logic.js', 'db.js', 'sync.js', 'importer.js', 'app.js', 'manifest.json',
   'icon.svg', 'icon-192.png', 'icon-512.png'];
