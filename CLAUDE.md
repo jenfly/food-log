@@ -12,6 +12,7 @@ The build plan is split into `misc/`. Read the relevant file before changing beh
 - `misc/import.md`: CSV import rules and the expected numbers
 - `misc/paste-format.md`: the JSON paste format and the Claude Project instructions
 - `misc/screens.md`: Day, Basket, Trends and Foods
+- `misc/combos-and-recipes.md`: Stage 6 combos, suggestions and recipes
 
 Build one stage at a time and check it before starting the next.
 
@@ -29,6 +30,8 @@ Classic `<script>` tags, loaded in this order. No modules, no bundler.
   - Basket: `{ date, slot, items }` in IndexedDB `meta` (device only, never synced). Items point at foods, so logging uses the food's current nutrition.
   - Undo: `toast(msg, { label: 'Undo', fn })`. Deletes are soft (`deleted_at`), so undo just clears it.
   - Trends (`renderTrends()`): range (saved on the device) and nutrient (always opens on calories) feed `Logic.trendRange()`, `trendSummary()` and `weeklyTrend()`. Ranges end yesterday; only logged days count; days without a value for the nutrient are left out, never 0.
+  - Combos: `Logic.commonCombos()` finds foods logged together (suggestions on Add and in Trends); `rankCombos()` orders saved ones. Saved from the basket or a suggestion; listed under Foods > Combos. A combo puts each food in the basket.
+  - Recipes (`openRecipe()`): a food with `recipe: { servings, items }`, base 1 serving, per-serving numbers from `Logic.recipeFood()`. Ingredients are picked with the Add page in pick mode (no recipes as ingredients). Saving a food recalculates the recipes that use it (`refreshRecipes()`).
   - Food page (`openFoodForm()`): full screen; new foods get the paste box (`Logic.parsePasteFood()` fills the form, nothing saves until Save). Same name and brand offers "Update it". Export (menu) uses `Logic.exportBackup()` and `Logic.entriesCSV()`.
 - `sw.js`: cache-first app shell. **Bump `VERSION` whenever a cached file changes**, and add new files to `SHELL`. It deletes only `food-log-*` caches.
 

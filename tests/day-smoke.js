@@ -209,7 +209,7 @@ test('stage 4: the pasted pizza saves correctly and half a pizza logs as 450 cal
   let ctx;
   const { $, click, input, entries, w } = await boot(async (L, store) => { ctx = await usualHistory(L, store); });
   await click($('[data-tab="foods"]'));
-  await click($('[data-action="food-new"]'));
+  await click($('[data-action="food-new"]')); await click($('[data-action="new-food"]'));
   await input($('#ff-paste'), 'Here it is:\n```json\n' + PIZZA_PASTE + '```');
   assert.equal($('#ff-name').value, 'Spinach, Thin Crust Pizza');
   assert.equal($('#ff-cal').value, '900');
@@ -237,7 +237,7 @@ test('stage 4: the pasted pizza saves correctly and half a pizza logs as 450 cal
 test('pasting a food that exists offers to update it; bad JSON keeps the text', async () => {
   const { $, click, input, w } = await boot(async (L, store) => { await usualHistory(L, store); });
   await click($('[data-tab="foods"]'));
-  await click($('[data-action="food-new"]'));
+  await click($('[data-action="food-new"]')); await click($('[data-action="new-food"]'));
   await input($('#ff-paste'), '{"v": 1, "name": "Falafel",');
   assert.match($('#ff-paste-msg').textContent, /valid JSON/);
   assert.equal($('#ff-name').value, '');
@@ -253,12 +253,129 @@ test('pasting a food that exists offers to update it; bad JSON keeps the text', 
   assert.equal(falafels.length, 1, 'updated, not added');
   assert.deepEqual([falafels[0].id, falafels[0].calories, falafels[0].nutrients.protein_g, falafels[0].units], ['f-falafel', 200, 8, [{ unit: 'g', factor: 0.05 }]]);
   // A manual food with the same name is stopped once, then added on "Add another"
-  await click($('[data-action="food-new"]'));
+  await click($('[data-action="food-new"]')); await click($('[data-action="new-food"]'));
   await input($('#ff-name'), 'Banana'); await input($('#ff-qty'), '1'); await input($('#ff-unit'), 'small'); await input($('#ff-cal'), '90');
   await click($('.screen-foot [type="submit"]'));
   assert.ok($('[data-action="ff-add-anyway"]'));
   await click($('[data-action="ff-add-anyway"]'));
   assert.equal((await w.__store.all('foods')).filter((f) => /banana/i.test(f.name)).length, 2);
+});
+
+test('stage 6: suggestions, saving combos from Add and the basket, the Combos list', async () => {
+  const { w, $, $$, click } = await boot(async (L, store) => { await usualHistory(L, store); });
+  const submit = async (id) => { $('#' + id).dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle(); };
+  await click($('[data-action="add-open"][data-slot="lunch"]'));
+  const sug = $('#add-combos [data-action="add-suggestion"]');
+  assert.ok(sug, 'the usual lunch is suggested');
+  assert.equal(sug.dataset.key, 'f-falafel,f-salad');
+  assert.match(sug.textContent, /Kale salad kit \+ Falafel.*Suggested/);
+  assert.ok(!$$('#add-combos [data-action="add-suggestion"]').some((r) => r.dataset.key.includes('banana')), 'only suggestions for this meal');
+  await click(sug);
+  assert.equal($('#add-count').textContent, '2');
+  assert.ok($('#add-combos .added'), 'marked as added');
+  await click($('#add-combos [data-action="suggest-save"]'));
+  assert.equal($('#cs-name').value, 'Kale salad kit + Falafel');
+  $('#cs-name').value = 'Salad lunch';
+  await submit('combo-form');
+  let combos = (await w.__store.all('combos')).filter((c) => !c.deleted_at);
+  assert.deepEqual(combos.map((c) => [c.name, c.items.map((i) => [i.food_id, i.qty, i.unit])]), [['Salad lunch', [['f-salad', 0.5, 'bag'], ['f-falafel', 3, 'pieces']]]]);
+  assert.ok($('#add-search'), 'back on the Add page');
+  assert.ok($('#add-combos [data-action="add-combo"]'), 'saved combo listed');
+  assert.ok(!$('#add-combos [data-action="add-suggestion"]'), 'no longer suggested');
+
+  // Save the basket as a combo with the same name: it updates, then returns to the basket.
+  await click($('#add-foot [data-action="basket-open"]'));
+  await click($('[data-action="combo-save-basket"]'));
+  $('#cs-name').value = 'salad LUNCH ';
+  await submit('combo-form');
+  combos = (await w.__store.all('combos')).filter((c) => !c.deleted_at);
+  assert.equal(combos.length, 1, 'same name updates the combo');
+  assert.ok($('#bk-log'), 'back in the basket');
+
+  // Trends lists it as saved.
+  await click($('.screen-head [data-action="sheet-close"]'));
+  await click($('[data-tab="trends"]'));
+  const tr = $$('.combo-item').map((r) => r.textContent);
+  assert.ok(tr.some((t) => /Kale salad kit \+ Falafel/.test(t) && /Saved/.test(t) && /14 meals, mostly lunch/.test(t)), tr.join(' | '));
+
+  // Foods tab: Combos list, rename, add to basket, delete with undo.
+  await click($('[data-tab="foods"]'));
+  await click($('[data-action="foods-mode"][data-mode="combos"]'));
+  assert.equal($('#food-count').textContent, '1 combo');
+  await click($('[data-action="combo-open"]'));
+  assert.match($('.sheet').textContent, /Salad lunch.*430.*2 foods/s);
+  await click($('[data-action="combo-rename"]'));
+  $('#cs-name').value = 'Lunch salad';
+  await submit('combo-form');
+  assert.match($('.sheet h2').textContent, /Lunch salad/);
+  await click($('[data-action="combo-basket"]'));
+  assert.equal($$('[data-bk-qty]').length, 4);
+  await click($('.screen-head [data-action="sheet-close"]'));
+  await click($('[data-action="combo-open"]'));
+  await click($('[data-action="combo-delete"]'));
+  assert.match($('#food-list').textContent, /No combos yet/);
+  await click($('[data-action="toast-action"]'));
+  assert.equal($('#food-count').textContent, '1 combo');
+});
+
+test('recipes: build from ingredients, per-serving totals, recalculated when a food changes', async () => {
+  const { w, $, $$, click, input } = await boot(async (L, store) => { await usualHistory(L, store); });
+  const submit = async (id) => { $('#' + id).dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle(); };
+  await click($('[data-tab="foods"]'));
+  await click($('[data-action="food-new"]'));
+  await click($('[data-action="new-recipe"]'));
+  await input($('#rf-name'), 'Pasta bake');
+  await input($('#rf-servings'), '4');
+  await click($('[data-action="rf-add"]'));
+  assert.equal($('#add-label').textContent, 'Choose an ingredient');
+  assert.equal($('#add-combos').innerHTML, '', 'no combos when picking');
+  await click($('#add-list [data-id="f-pasta"]'));
+  assert.equal($('#rf-name').value, 'Pasta bake', 'draft kept');
+  await click($('[data-action="rf-add"]'));
+  await click($('#add-list [data-id="f-milk"]'));
+  await input($$('[data-rf-qty]')[0], '2');
+  assert.match($('#rf-total').textContent, /286 cal/);
+  assert.match($('#rf-whole').textContent, /1,142 cal/);
+  const prot = $$('.rf-nut').find((r) => /Protein/.test(r.textContent)).textContent;
+  assert.match(prot, /1 of 2 ingredients/);
+  assert.match(prot, /2g/);
+  assert.match($$('.rf-nut').find((r) => /Calcium/.test(r.textContent)).textContent, /75/);
+  await submit('recipe-form');
+  let foods = await w.__store.all('foods');
+  const r = foods.find((f) => f.name === 'Pasta bake');
+  assert.deepEqual([r.base_qty, r.base_unit, r.calories, r.units], [1, 'serving', 285.5, [{ unit: 'whole recipe', factor: 4 }]]);
+  assert.deepEqual(r.recipe, { servings: 4, items: [{ food_id: 'f-pasta', qty: 2, unit: 'bowl' }, { food_id: 'f-milk', qty: 1, unit: 'cup' }] });
+  assert.match($('#food-list').textContent, /Pasta bake.*Recipe · makes 4 servings/s);
+
+  // Change milk: the recipe follows.
+  await click($('[data-action="food-open"][data-id="f-milk"]'));
+  await input($('#ff-cal'), '110');
+  await submit('food-form');
+  assert.match($('#toast').textContent, /updated 1 recipe/);
+  foods = await w.__store.all('foods');
+  assert.equal(foods.find((f) => f.name === 'Pasta bake').calories, 287.5);
+
+  // Open it again: the recipe page with its ingredients; removing one updates the total.
+  await click($('[data-action="food-open"][data-id="' + r.id + '"]'));
+  assert.equal($$('[data-rf-qty]').length, 2);
+  await click($('[data-action="rf-remove"]'));
+  assert.equal($$('[data-rf-qty]').length, 1);
+  assert.match($('#rf-total').textContent, /28 cal/);
+
+  // Turn an ordinary food into a recipe: it keeps its id.
+  await click($('.screen-head [data-action="sheet-close"]'));
+  await click($('[data-action="food-open"][data-id="f-cookie"]'));
+  await click($('[data-action="ff-to-recipe"]'));
+  assert.equal($('#rf-name').value, 'sugar cookie');
+  await submit('recipe-form');
+  assert.match($('#toast').textContent, /servings/);
+  await input($('#rf-servings'), '12');
+  await click($('[data-action="rf-add"]'));
+  await click($('#add-list [data-id="f-milk"]'));
+  await submit('recipe-form');
+  foods = await w.__store.all('foods');
+  const ck = foods.find((f) => f.id === 'f-cookie');
+  assert.deepEqual([ck.recipe.servings, ck.base_unit, Math.round(ck.calories * 100) / 100], [12, 'serving', 9.17]);
 });
 
 run().then(() => process.exit(process.exitCode || 0)); // the app keeps a sync timer running

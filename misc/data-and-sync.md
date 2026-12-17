@@ -9,6 +9,7 @@ Tables are created by [schema.sql](schema.sql).
 - `nutrients` uses the paste format’s keys, such as `protein_g`. Unknown values are `null`, never 0.
 - Entries copy the food name, calories and nutrients, so editing a food never changes past days.
 - `combos.items` is `[{"food_id", "qty", "unit"}]`.
+- `foods.recipe` is `{"servings", "items": [{"food_id", "qty", "unit"}]}` for recipes and null otherwise. A recipe's calories and nutrients are per serving. The app sends the `recipe` column only on recipe foods, so ordinary foods still sync before the column exists.
 - Nothing is hard-deleted. Set `deleted_at`, so the deletion syncs to other devices.
 
 

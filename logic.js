@@ -129,9 +129,14 @@
   var TABLES = ['foods', 'entries', 'combos'];
   var DEFAULTS = { brand: null, nutrients: {}, units: [], archived: false, deleted_at: null, items: [] };
 
+  // Columns sent for one row. `recipe` goes only on recipe foods, so ordinary foods keep syncing
+  // to a table that doesn't have that column yet.
+  function pushColumns(table, row) {
+    return table === 'foods' && row.recipe ? COLUMNS.foods.concat(['recipe']) : COLUMNS[table];
+  }
   function toServerRow(table, row) {
     var out = {};
-    COLUMNS[table].forEach(function (c) {
+    pushColumns(table, row).forEach(function (c) {
       out[c] = row[c] !== undefined ? row[c] : (DEFAULTS.hasOwnProperty(c) ? DEFAULTS[c] : null);
     });
     return out;
@@ -479,6 +484,170 @@
     return a.getFullYear() === y && b.getFullYear() === y ? s : s + ', ' + b.getFullYear();
   }
 
+  /* ---------- combos (plan in misc/combos-and-recipes.md) ----------
+     A combo is { id, name, items: [{ food_id, qty, unit }] }. Logging one puts each food in the basket. */
+  function idSet(items) {
+    var seen = {}, out = [];
+    items.forEach(function (it) { if (!seen[it.food_id]) { seen[it.food_id] = true; out.push(it.food_id); } });
+    return out.sort();
+  }
+  function comboKey(items) { return idSet(items).join(','); }
+  function containsAll(set, ids) { return ids.every(function (id) { return set[id]; }); }
+
+  // Each meal (date + slot) with the set of foods in it, oldest entry first.
+  function mealsOf(entries) {
+    var byKey = {}, out = [];
+    live(entries).forEach(function (e) {
+      var k = e.log_date + '|' + e.slot, m = byKey[k];
+      if (!m) { m = byKey[k] = { date: e.log_date, slot: e.slot, entries: [], set: {} }; out.push(m); }
+      m.entries.push(e); m.set[e.food_id] = true;
+    });
+    out.forEach(function (m) { m.entries.sort(function (a, b) { return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0; }); });
+    return out;
+  }
+
+  // "banana + Organic Plain Yogurt", or "Kale salad + 3 more".
+  function comboName(items, foodsById) {
+    var names = [], seen = {};
+    items.forEach(function (it) { if (!seen[it.food_id]) { seen[it.food_id] = true; var f = foodsById[it.food_id]; names.push(f ? f.name : 'Missing food'); } });
+    if (names.length <= 2) return names.join(' + ');
+    return names[0] + ' + ' + (names.length - 1) + ' more';
+  }
+
+  // Groups of foods logged together in at least `min` meals (default 3). A group is kept only when
+  // no larger group has the same count, so a four-food kit shows once instead of as six pairs.
+  // Each: { key, food_ids, count, slot (the usual meal), last (date), items (amounts from the latest meal) }.
+  // Most meals first, then bigger groups.
+  function commonCombos(entries, opts) {
+    var min = (opts && opts.min) || 3;
+    var meals = mealsOf(entries), foodMeals = {};
+    meals.forEach(function (m) { Object.keys(m.set).forEach(function (id) { foodMeals[id] = (foodMeals[id] || 0) + 1; }); });
+    // Only foods seen in enough meals can be in a group; identical meals are counted together.
+    var sets = {}, uniq = [];
+    meals.forEach(function (m) {
+      var ids = Object.keys(m.set).filter(function (id) { return foodMeals[id] >= min; }).sort();
+      if (ids.length < 2) return;
+      var k = ids.join(',');
+      if (!sets[k]) { sets[k] = { ids: ids, has: {}, n: 0 }; ids.forEach(function (id) { sets[k].has[id] = true; }); uniq.push(sets[k]); }
+      sets[k].n++;
+    });
+    var cand = {};
+    uniq.forEach(function (s, i) {
+      if (s.n >= 2) cand[s.ids.join(',')] = s.ids;
+      for (var j = i + 1; j < uniq.length; j++) {
+        var common = s.ids.filter(function (id) { return uniq[j].has[id]; });
+        if (common.length >= 2) cand[common.join(',')] = common;
+      }
+    });
+    var groups = Object.keys(cand).map(function (k) {
+      var ids = cand[k], n = 0;
+      uniq.forEach(function (s) { if (containsAll(s.has, ids)) n += s.n; });
+      return { key: k, food_ids: ids, count: n };
+    }).filter(function (g) { return g.count >= min; });
+    groups = groups.filter(function (g) {
+      return !groups.some(function (h) {
+        if (h === g || h.count !== g.count || h.food_ids.length <= g.food_ids.length) return false;
+        var has = {}; h.food_ids.forEach(function (id) { has[id] = true; });
+        return containsAll(has, g.food_ids);
+      });
+    });
+    groups.forEach(function (g) {
+      var slots = {}, latest = null;
+      meals.forEach(function (m) {
+        if (!containsAll(m.set, g.food_ids)) return;
+        slots[m.slot] = (slots[m.slot] || 0) + 1;
+        if (!latest || m.date > latest.date) latest = m;
+      });
+      g.slot = SLOTS.reduce(function (best, s) { return (slots[s] || 0) > (slots[best] || 0) ? s : best; }, SLOTS[0]);
+      g.last = latest.date;
+      var inGroup = {}; g.food_ids.forEach(function (id) { inGroup[id] = true; });
+      g.items = latest.entries.filter(function (e) { return inGroup[e.food_id]; }).map(function (e) { return { food_id: e.food_id, qty: e.qty, unit: e.unit }; });
+    });
+    return groups.sort(function (a, b) {
+      return b.count - a.count || b.food_ids.length - a.food_ids.length || (b.last > a.last ? 1 : b.last < a.last ? -1 : 0);
+    });
+  }
+
+  // Saved combos for a list: those whose foods were all logged together most often first (in the
+  // last 90 days when `today` is given, with meals in `slot` counting double), then by name.
+  // `query` filters by words in the name.
+  function rankCombos(combos, entries, opts) {
+    opts = opts || {};
+    var since = opts.today ? addDays(opts.today, -90) : '';
+    var meals = mealsOf(entries).filter(function (m) { return m.date >= since; });
+    var words = (opts.query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return live(combos).filter(function (c) {
+      var hay = c.name.toLowerCase();
+      return words.every(function (w) { return hay.indexOf(w) !== -1; });
+    }).map(function (c) {
+      var ids = idSet(c.items || []), score = 0;
+      if (ids.length) meals.forEach(function (m) { if (containsAll(m.set, ids)) score += (opts.slot && m.slot === opts.slot) ? 2 : 1; });
+      return { combo: c, score: score };
+    }).sort(function (a, b) { return b.score - a.score || byName(a.combo, b.combo); })
+      .map(function (x) { return x.combo; });
+  }
+
+  function makeCombo(id, name, items, now) {
+    var t = now || nowISO();
+    return { id: id, name: String(name).trim(), items: items.map(function (it) { return { food_id: it.food_id, qty: it.qty, unit: it.unit }; }),
+      created_at: t, updated_at: t, deleted_at: null };
+  }
+  // A live combo with this name (ignoring case and spacing), if any.
+  function comboNamed(combos, name, exceptId) {
+    var norm = function (s) { return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase(); };
+    return live(combos).filter(function (c) { return c.id !== exceptId && norm(c.name) === norm(name); })[0] || null;
+  }
+
+  /* ---------- recipes ----------
+     A recipe is a food with `recipe: { servings, items: [{ food_id, qty, unit }] }`. Its base amount
+     is 1 serving and its calories and nutrients are per serving, worked out on save, so logging,
+     search and Trends treat it like any other food. */
+  var WHOLE_RECIPE = 'whole recipe';
+  function round4(v) { return Math.round(v * 10000) / 10000; }
+
+  // Per-serving totals. A nutrient is the sum over the ingredients that have it (known/of says how
+  // many), and null only when none do. `ok` is false when an ingredient or its unit is missing.
+  function recipeTotals(recipe, foodsById) {
+    var servings = recipe && recipe.servings > 0 ? recipe.servings : 1;
+    var lines = ((recipe && recipe.items) || []).map(function (it) {
+      var food = foodsById[it.food_id];
+      return { item: it, food: food || null, scaled: food && it.qty > 0 ? scaleFood(food, it.qty, it.unit) : null };
+    });
+    var good = lines.filter(function (l) { return l.scaled; });
+    var sum = sumNutrition(good.map(function (l) { return l.scaled; }));
+    var nutrients = {}, known = {};
+    NUTRIENT_KEYS.forEach(function (k) {
+      var t = sum.nutrients[k];
+      nutrients[k] = t.known ? round4(t.value / servings) : null;
+      known[k] = { known: t.known, of: lines.length };
+    });
+    return { servings: servings, lines: lines, ok: lines.length > 0 && good.length === lines.length,
+      whole: sum.calories, calories: round4(sum.calories / servings), nutrients: nutrients, known: known };
+  }
+
+  // The food row for a recipe: `food` is the existing row (or a new one from makeFood).
+  function recipeFood(food, recipe, foodsById) {
+    var r = { servings: recipe.servings, items: recipe.items.map(function (it) { return { food_id: it.food_id, qty: it.qty, unit: it.unit }; }) };
+    var t = recipeTotals(r, foodsById);
+    return Object.assign({}, food, {
+      base_qty: 1, base_unit: 'serving', calories: t.calories, nutrients: t.nutrients,
+      units: [{ unit: WHOLE_RECIPE, factor: r.servings }], recipe: r
+    });
+  }
+
+  // Recipes that use `foodId`, recalculated from `foods` (which already holds the changed food).
+  // Only the ones whose numbers changed are returned.
+  function refreshRecipes(foods, foodId) {
+    var byId = {};
+    foods.forEach(function (f) { byId[f.id] = f; });
+    return live(foods).filter(function (f) {
+      return f.recipe && (f.recipe.items || []).some(function (it) { return it.food_id === foodId; });
+    }).map(function (f) {
+      var g = recipeFood(f, f.recipe, byId);
+      return JSON.stringify([g.calories, g.nutrients]) === JSON.stringify([f.calories, cleanNutrients(f.nutrients)]) ? null : g;
+    }).filter(Boolean);
+  }
+
   var api = {
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
@@ -492,6 +661,8 @@
     fmtAmount: fmtAmount, nutrientRows: nutrientRows,
     daysBetween: daysBetween, weekStart: weekStart, TREND_RANGES: TREND_RANGES, trendRange: trendRange, dailyValues: dailyValues,
     trendSummary: trendSummary, weeklyTrend: weeklyTrend, weekLabel: weekLabel,
+    commonCombos: commonCombos, rankCombos: rankCombos, comboKey: comboKey, comboName: comboName, makeCombo: makeCombo, comboNamed: comboNamed,
+    WHOLE_RECIPE: WHOLE_RECIPE, recipeTotals: recipeTotals, recipeFood: recipeFood, refreshRecipes: refreshRecipes, pushColumns: pushColumns,
     parsePasteFood: parsePasteFood, sameFood: sameFood, exportBackup: exportBackup, entriesCSV: entriesCSV,
     PULL_OVERLAP_MS: PULL_OVERLAP_MS, pullSince: pullSince, pullQuery: pullQuery
   };

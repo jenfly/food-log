@@ -118,6 +118,17 @@ if (real) {
     const t = L.trendSummary(r.entries, 'calories', range);
     assert.deepEqual([L.fmtCal(t.average), t.days, t.span], ['1,770', 79, 79]);
   });
+  test('Combos: banana + yogurt and the kale salad kit are suggested', async () => {
+    await load();
+    const t0 = Date.now();
+    const g = L.commonCombos(r.entries);
+    const ms = Date.now() - t0;
+    const names = (x) => x.food_ids.map((id) => r.foods.find((f) => f.id === id).name).sort();
+    const top = g.slice(0, 2).map((x) => [names(x), x.count, x.slot]);
+    assert.deepEqual(top[0], [['Organic Plain Yogurt', 'banana'], 38, top[0][2]]);
+    assert.deepEqual(top[1], [['Cranberries, Sweetened Dried', 'Dressing, Asian Sesame Vinaigrette', 'Dry Roasted Pumpkin Seeds - PC Organics', 'Kale salad'], 33, 'lunch']);
+    assert.ok(ms < 1000, 'took ' + ms + ' ms');
+  });
   test('export: day totals', async () => {
     await load();
     assert.deepEqual(day('2025-12-05'), { calories: 2478, count: 17 });

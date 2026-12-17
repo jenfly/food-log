@@ -258,3 +258,25 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
 .sheet.dragging{transition:none;}
 .sheet-grab{position:sticky;top:-18px;z-index:2;display:flex;justify-content:center;align-items:center;height:28px;margin:-18px -16px 4px;background:var(--card);touch-action:none;cursor:grab;}
 .sheet-grab::before{content:"";width:40px;height:5px;border-radius:3px;background:var(--field);}
+
+/* combos and recipes */
+.foods-seg{margin-bottom:8px;}
+.bk-links{display:flex;justify-content:space-between;align-items:center;margin:6px 4px 0;}
+.bk-links .link.danger{margin:0;}
+.item.static{cursor:default;}
+.item .k.tight{width:auto;min-width:44px;padding-right:2px;}
+.save-link{border:none;background:none;color:var(--sage-deep);font:inherit;font-size:13px;font-weight:600;padding:10px 14px 10px 10px;flex-shrink:0;cursor:pointer;}
+.save-link.done{color:var(--ink-faint);font-weight:400;cursor:default;}
+.tag{display:inline-block;font-size:11px;font-weight:600;color:var(--sage-deep);background:var(--sage-wash);border-radius:4px;padding:0 5px;margin-left:6px;vertical-align:2px;}
+.trend-combos{margin-top:16px;border-top:1px solid var(--line);}
+.choice{display:block;width:100%;text-align:left;border:none;border-bottom:1px solid var(--line);background:none;font:inherit;color:var(--ink);padding:12px 2px;cursor:pointer;}
+.choice b{display:block;font-size:16px;font-weight:600;}
+.choice span{font-size:13px;color:var(--ink-faint);}
+.servings{display:flex;align-items:center;gap:10px;font-size:15px;margin:0 0 12px;}
+.servings input{width:84px;height:36px;text-align:right;}
+.total-band.static{cursor:default;}
+.rf-whole{font-size:13px;color:var(--ink-soft);padding:7px 14px;border-bottom:1px solid var(--line);}
+.rf-nut .v{font-variant-numeric:tabular-nums;}
+.rf-nut small{display:block;font-size:11px;color:var(--mustard);}
+.rf-empty{padding:16px;}
+.searchbar.picking{padding-right:14px;}

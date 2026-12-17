@@ -18,6 +18,10 @@ create table public.foods (
   unique (user_id, id)
 );
 
+-- Added for recipes (see combos-and-recipes.md). Run this once on a database made before then:
+--   alter table public.foods add column recipe jsonb;
+alter table public.foods add column recipe jsonb;
+
 create table public.entries (
   id uuid primary key,
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,

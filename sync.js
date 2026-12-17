@@ -158,12 +158,16 @@
         return store.getMany(table, box.map(function (o) { return o.id; })).then(function (rows) {
           var items = [];
           box.forEach(function (o, i) { if (rows[i]) items.push({ o: o, row: rows[i] }); });
-          var batches = [];
-          for (var i = 0; i < items.length; i += PUSH_BATCH) batches.push(items.slice(i, i + PUSH_BATCH));
+          // Rows with the same columns go together (recipe foods carry one more column).
+          var groups = {}, batches = [];
+          items.forEach(function (it) { var k = L.pushColumns(table, it.row).join(','); (groups[k] = groups[k] || []).push(it); });
+          Object.keys(groups).forEach(function (k) {
+            for (var i = 0; i < groups[k].length; i += PUSH_BATCH) batches.push(groups[k].slice(i, i + PUSH_BATCH));
+          });
           return batches.reduce(function (p, batch) {
             return p.then(function () {
               var body = batch.map(function (it) { return L.toServerRow(table, it.row); });
-              var q = '?on_conflict=id&columns=' + L.COLUMNS[table].join(',');
+              var q = '?on_conflict=id&columns=' + L.pushColumns(table, batch[0].row).join(',');
               return authed(function (t) { return rest('POST', table, q, body, t, 'resolution=merge-duplicates,return=minimal'); }).then(function (r) {
                 if (!r.ok) throw httpError(r);
                 return store.ack(table, batch.map(function (it) { return { id: it.o.id, seq: it.o.seq }; }));

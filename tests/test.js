@@ -284,4 +284,87 @@ test('nutrientRows marks partial and missing totals', () => {
   assert.equal(by.calcium_mg.text, 'No data');
 });
 
+/* ---------- combos and recipes ---------- */
+const meal = (date, slot, foods, t = '0') => foods.map((f, i) => ({ id: date + slot + f[0] + i, log_date: date, slot, food_id: f[0], qty: f[1] || 1, unit: f[2] || 'piece', calories: 1, nutrients: {}, created_at: '2026-01-01T00:0' + i + ':0' + t + 'Z', deleted_at: null }));
+
+test('commonCombos finds pairs and kits, and keeps a kit whole', () => {
+  let es = [];
+  for (let d = 1; d <= 6; d++) es = es.concat(meal('2026-11-0' + d, 'am_snack', [['banana'], ['yogurt', 175, 'g']]));
+  for (let d = 1; d <= 4; d++) es = es.concat(meal('2026-11-0' + d, 'lunch', [['kale'], ['cran', 15, 'g'], ['seeds'], ['dressing'], d === 4 ? ['falafel'] : ['carrot']]));
+  es = es.concat(meal('2026-11-09', 'lunch', [['kale', 0.5, 'bag'], ['cran', 20, 'g'], ['seeds'], ['dressing']]));
+  es = es.concat(meal('2026-11-08', 'dinner', [['pasta'], ['banana']]));
+  es.push(Object.assign(meal('2026-11-07', 'am_snack', [['banana'], ['yogurt']])[0], {}), ...meal('2026-11-07', 'am_snack', [['yogurt']]).map((e) => Object.assign(e, { deleted_at: 'x' })));
+  const g = L.commonCombos(es);
+  const keys = g.map((x) => x.key);
+  assert.equal(keys[0], 'banana,yogurt');
+  assert.equal(g[0].count, 6, 'a deleted yogurt does not count');
+  assert.equal(g[0].slot, 'am_snack');
+  assert.equal(keys[1], 'cran,dressing,kale,seeds');
+  assert.equal(g[1].count, 5);
+  assert.equal(g[1].slot, 'lunch');
+  assert.deepEqual(g[1].items.map((i) => [i.food_id, i.qty]), [['kale', 0.5], ['cran', 20], ['seeds', 1], ['dressing', 1]], 'amounts come from the latest meal');
+  assert.ok(keys.includes('carrot,cran,dressing,kale,seeds'), 'kit + carrot (3 meals) is its own group');
+  assert.ok(!keys.includes('cran,kale'), 'no pairs from inside the kit');
+  assert.equal(L.commonCombos(es, { min: 7 }).length, 0);
+});
+
+test('comboName, comboNamed and rankCombos', () => {
+  const by = { a: fd('a', 'banana'), b: fd('b', 'yogurt'), c: fd('c', 'kale') };
+  assert.equal(L.comboName([{ food_id: 'a' }, { food_id: 'b' }], by), 'banana + yogurt');
+  assert.equal(L.comboName([{ food_id: 'c' }, { food_id: 'a' }, { food_id: 'b' }], by), 'kale + 2 more');
+  const c1 = L.makeCombo('1', ' Snack ', [{ food_id: 'a', qty: 1, unit: 'piece', key: 'x' }], 'T');
+  const c2 = L.makeCombo('2', 'Salad', [{ food_id: 'c', qty: 1, unit: 'piece' }], 'T');
+  assert.deepEqual(c1.items, [{ food_id: 'a', qty: 1, unit: 'piece' }]);
+  assert.equal(L.comboNamed([c1, c2], 'snack ').id, '1');
+  assert.equal(L.comboNamed([c1, c2], 'snack', '1'), null);
+  const es = meal('2026-12-10', 'lunch', [['c']]).concat(meal('2026-12-11', 'lunch', [['c']]), meal('2026-12-12', 'pm_snack', [['a']]));
+  assert.deepEqual(L.rankCombos([c1, c2], es, {}).map((c) => c.id), ['2', '1']);
+  assert.deepEqual(L.rankCombos([c1, c2], es, { slot: 'pm_snack', today: '2026-12-16' }).map((c) => c.id), ['2', '1'], '2 lunches = 1 pm snack x 2; tie goes by name');
+  assert.deepEqual(L.rankCombos([c1, c2], es, { query: 'sal' }).map((c) => c.id), ['2']);
+  assert.deepEqual(L.rankCombos([c1, Object.assign({}, c2, { deleted_at: 'x' })], es, {}).map((c) => c.id), ['1']);
+});
+
+test('recipe per serving, with partial nutrients', () => {
+  const by = {
+    mix: fd('mix', 'cookie mix', { base_qty: 100, base_unit: 'g', calories: 464.2, nutrients: { protein_g: 5, iron_mg: 2 } }),
+    egg: fd('egg', 'egg', { base_unit: 'large', calories: 72, nutrients: { protein_g: 6.3, iron_mg: 0.9 } }),
+    butter: fd('butter', 'butter', { base_qty: 14, base_unit: 'g', calories: 102, nutrients: { protein_g: 0.1 }, units: [{ unit: 'tbsp', factor: 14 }] })
+  };
+  const recipe = { servings: 16, items: [{ food_id: 'mix', qty: 450, unit: 'g' }, { food_id: 'egg', qty: 1, unit: 'large' }, { food_id: 'butter', qty: 2, unit: 'tbsp' }] };
+  const t = L.recipeTotals(recipe, by);
+  assert.ok(t.ok);
+  assert.equal(Math.round(t.whole), 2365);
+  assert.equal(Math.round(t.calories), 148);
+  assert.deepEqual(t.known.iron_mg, { known: 2, of: 3 });
+  assert.equal(t.nutrients.calcium_mg, null, 'no ingredient has it');
+  assert.equal(Math.round(t.nutrients.iron_mg * 1000), Math.round((9 + 0.9) / 16 * 1000));
+  const food = L.recipeFood(L.makeFood('r', { name: 'Cookies', base_qty: 1, base_unit: 'x', calories: 0 }), recipe, by);
+  assert.deepEqual([food.base_qty, food.base_unit, Math.round(food.calories)], [1, 'serving', 148]);
+  assert.deepEqual(food.units, [{ unit: 'whole recipe', factor: 16 }]);
+  assert.equal(Math.round(L.scaleFood(food, 1, 'whole recipe').calories), 2365);
+  assert.ok(!L.recipeTotals({ servings: 2, items: [{ food_id: 'gone', qty: 1, unit: 'g' }] }, by).ok);
+  assert.ok(!L.recipeTotals({ servings: 2, items: [] }, by).ok);
+});
+
+test('refreshRecipes recalculates recipes that use a changed food', () => {
+  const egg = fd('egg', 'egg', { base_unit: 'large', calories: 72 });
+  const toast = fd('toast', 'toast', { calories: 80 });
+  const r1 = L.recipeFood(L.makeFood('r1', { name: 'Eggs on toast', base_qty: 1, base_unit: 's', calories: 0 }), { servings: 1, items: [{ food_id: 'egg', qty: 2, unit: 'large' }, { food_id: 'toast', qty: 1, unit: 'piece' }] }, { egg, toast });
+  const r2 = L.recipeFood(L.makeFood('r2', { name: 'Toast', base_qty: 1, base_unit: 's', calories: 0 }), { servings: 1, items: [{ food_id: 'toast', qty: 1, unit: 'piece' }] }, { egg, toast });
+  assert.equal(r1.calories, 224);
+  const egg2 = Object.assign({}, egg, { calories: 80 });
+  const out = L.refreshRecipes([egg2, toast, r1, r2], 'egg');
+  assert.deepEqual(out.map((f) => [f.id, f.calories]), [['r1', 240]]);
+  assert.deepEqual(L.refreshRecipes([egg, toast, r1, r2], 'egg'), [], 'nothing changed');
+});
+
+test('recipe column is pushed only for recipe foods', () => {
+  const plain = fd('a', 'apple');
+  assert.ok(!('recipe' in L.toServerRow('foods', plain)));
+  const r = Object.assign({}, plain, { recipe: { servings: 2, items: [] } });
+  assert.deepEqual(L.toServerRow('foods', r).recipe, { servings: 2, items: [] });
+  assert.ok(L.pushColumns('foods', r).includes('recipe'));
+  assert.ok(!L.pushColumns('entries', r).includes('recipe'));
+});
+
 run();

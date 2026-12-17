@@ -9,7 +9,7 @@
   window.Sync = Sync;
 
   var state = { foods: [], entries: [], combos: [] };
-  var view = { tab: 'day', date: L.localDateISO(), foodQuery: '', showArchived: false, foodSort: 'used' };
+  var view = { tab: 'day', date: L.localDateISO(), foodQuery: '', showArchived: false, foodSort: 'used', foodsMode: 'foods' };
   try { var savedSort = localStorage.getItem('food-log-food-sort'); if (L.FOOD_SORTS.some(function (o) { return o[0] === savedSort; })) view.foodSort = savedSort; } catch (e) {}
   var basket = L.emptyBasket();
 
@@ -270,7 +270,7 @@
         '<span class="track"><span class="bar" style="width:' + pct + '%"></span></span>' +
         '<span class="wv">' + esc(trendFmt(w.average, trend.key)) + '</span></button>';
     }).join('') + '</div>' +
-      '<p class="count-line trend-key"><span class="avg-mark"></span> Average for the range</p>';
+      '<p class="count-line trend-key"><span class="avg-mark"></span> Average for the range</p>' + commonCombosHTML();
     $('panel-trends').innerHTML = h;
   }
   function openWeek(start) {
@@ -308,7 +308,7 @@
     if (ignorePop) { ignorePop = false; return; }
     if (sheetInHistory) { sheetInHistory = false; clearSheet(); }
   });
-  function clearSheet() { $('sheet-root').innerHTML = ''; sheetKind = null; foodDraft = null; pendingImport = null; openSwipe = null; document.body.classList.remove('sheet-open'); }
+  function clearSheet() { $('sheet-root').innerHTML = ''; sheetKind = null; foodDraft = null; recipeDraft = null; comboSave = null; pendingImport = null; openSwipe = null; document.body.classList.remove('sheet-open'); }
 
   function nutritionPanel(items) {
     return '<div class="nut-list">' + L.nutrientRows(L.sumNutrition(items)).map(function (r) {
@@ -371,18 +371,25 @@
 
   /* add: one search list, recent and frequent first; tapping a food puts it in the basket */
   var adding = null;
-  function openAdd(slot) {
-    adding = { slot: slot, query: '', added: {} };
-    showSheet('add', '<div class="searchbar"><button class="ibtn" data-action="sheet-close" aria-label="Back">' + ICON.left + '</button>' +
+  // pick: choosing a recipe ingredient instead of filling the basket (no combos, no recipes, no basket).
+  function openAdd(slot, pick) {
+    adding = { slot: slot, query: '', added: {}, pick: !!pick };
+    showSheet('add', '<div class="searchbar' + (pick ? ' picking' : '') + '"><button class="ibtn" data-action="' + (pick ? 'add-back' : 'sheet-close') + '" aria-label="Back">' + ICON.left + '</button>' +
       '<div class="search-box">' + ICON.search + '<input type="search" id="add-search" aria-label="Search foods" autocomplete="off"></div>' +
-      '<button class="ibtn" data-action="basket-open" aria-label="Basket">' + ICON.basket + '<span class="badge" id="add-count"></span></button></div>' +
-      '<div class="screen-body"><div class="band-label" id="add-label"></div><div id="add-list"></div></div>' +
-      '<div class="screen-foot" id="add-foot"></div>', 'full');
-    renderAddList(); renderAddFoot();
+      (pick ? '' : '<button class="ibtn" data-action="basket-open" aria-label="Basket">' + ICON.basket + '<span class="badge" id="add-count"></span></button>') + '</div>' +
+      '<div class="screen-body"><div id="add-combos"></div><div class="band-label" id="add-label"></div><div id="add-list"></div></div>' +
+      (pick ? '' : '<div class="screen-foot" id="add-foot"></div>'), 'full');
+    renderAddList(); if (!pick) renderAddFoot();
   }
   function renderAddList() {
     var foods = L.rankFoods(state.foods, state.entries, { slot: adding.slot, today: L.localDateISO(), query: adding.query });
-    $('add-label').textContent = L.SLOT_LABELS[adding.slot] + (adding.query ? ' · matching foods' : ' · usual foods first');
+    if (adding.pick) {
+      foods = foods.filter(function (f) { return !f.recipe && f.id !== (recipeDraft && recipeDraft.id); });
+      $('add-label').textContent = adding.query ? 'Matching foods' : 'Choose an ingredient';
+    } else {
+      $('add-label').textContent = L.SLOT_LABELS[adding.slot] + (adding.query ? ' · matching foods' : ' · usual foods first');
+      renderAddCombos();
+    }
     $('add-list').innerHTML = foods.length ? foods.map(function (f) {
       var last = L.lastUsed(state.entries, f), sc = L.scaleFood(f, last.qty, last.unit);
       return '<div class="item plain' + (adding.added[f.id] ? ' added' : '') + '" data-action="add-food" data-id="' + esc(f.id) + '">' +
@@ -400,6 +407,7 @@
   }
   function addFood(id) {
     var f = foodById(id); if (!f) return;
+    if (adding.pick) { pickIngredient(f); return; }
     var last = L.lastUsed(state.entries, f);
     setBasket(L.basketAdd(basket, [{ key: uuid(), food_id: f.id, qty: last.qty, unit: last.unit }],
       { kind: 'new', slot: adding.slot, viewDate: view.date, today: L.localDateISO(), nowSlot: L.slotNow() }));
@@ -427,7 +435,8 @@
       '<button class="total-band" data-action="basket-nutrition" id="bk-total"></button>' +
       '<div class="macros" id="bk-macros"></div>' +
       '<button class="btn-primary btn-big" data-action="basket-log" id="bk-log"></button>' +
-      '<button class="link danger" data-action="basket-clear">Clear basket</button></div>';
+      '<div class="bk-links"><button class="link danger" data-action="basket-clear">Clear basket</button>' +
+      '<button class="link" data-action="combo-save-basket">Save as combo</button></div></div>';
     showSheet('basket', h, 'full');
     renderWhen();
     renderBasketList();
@@ -514,25 +523,32 @@
     return q.toLowerCase().split(/\s+/).every(function (w) { return hay.indexOf(w) !== -1; });
   }
   function renderFoods(keepFocus) {
+    var p = $('panel-foods'), combos = view.foodsMode === 'combos';
+    if (!keepFocus || !$('food-search') || p.dataset.mode !== view.foodsMode) {
+      p.dataset.mode = view.foodsMode;
+      p.innerHTML = '<div class="searchbar"><div class="search-box">' + ICON.search +
+        '<input type="search" id="food-search" aria-label="' + (combos ? 'Search combos' : 'Search foods') + '" autocomplete="off" value="' + esc(view.foodQuery) + '"></div>' +
+        '<button class="ibtn" data-action="food-new" aria-label="New food or recipe">' + ICON.plus + '</button></div>' +
+        '<div class="seg foods-seg" role="group" aria-label="Show">' + [['foods', 'Foods'], ['combos', 'Combos']].map(function (o) {
+          return '<button data-action="foods-mode" data-mode="' + o[0] + '"' + (o[0] === view.foodsMode ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + o[1] + '</button>';
+        }).join('') + '</div>' +
+        '<div class="sortrow"><span id="food-count"></span>' + (combos ? '<span>Most used</span>' : '<label class="pick"><span id="food-sort-label"></span>' +
+        '<select id="food-sort" aria-label="Sort foods">' + L.FOOD_SORTS.map(function (o) {
+          return '<option value="' + o[0] + '"' + (o[0] === view.foodSort ? ' selected' : '') + '>' + o[1] + '</option>';
+        }).join('') + '</select></label>') + '</div>' +
+        '<div id="food-list"></div>';
+    }
+    if (combos) { renderComboList(); return; }
     var foods = L.live(state.foods).filter(function (f) { return (view.showArchived || !f.archived) && foodMatches(f, view.foodQuery); });
     foods = L.sortFoods(foods, state.entries, view.foodSort);
     var archivedCount = L.live(state.foods).filter(function (f) { return f.archived; }).length;
-    var p = $('panel-foods');
-    if (!keepFocus || !$('food-search')) {
-      p.innerHTML = '<div class="searchbar"><div class="search-box">' + ICON.search +
-        '<input type="search" id="food-search" aria-label="Search foods" autocomplete="off" value="' + esc(view.foodQuery) + '"></div>' +
-        '<button class="ibtn" data-action="food-new" aria-label="Add food">' + ICON.plus + '</button></div>' +
-        '<div class="sortrow"><span id="food-count"></span><label class="pick"><span id="food-sort-label"></span>' +
-        '<select id="food-sort" aria-label="Sort foods">' + L.FOOD_SORTS.map(function (o) {
-          return '<option value="' + o[0] + '"' + (o[0] === view.foodSort ? ' selected' : '') + '>' + o[1] + '</option>';
-        }).join('') + '</select></label></div>' +
-        '<div id="food-list"></div>';
-    }
     $('food-count').textContent = plural(foods.length, 'food');
     $('food-sort-label').textContent = L.FOOD_SORTS.filter(function (o) { return o[0] === view.foodSort; })[0][1];
     $('food-list').innerHTML = foods.map(function (f) {
+      var sub = f.recipe ? 'Recipe · makes ' + L.fmtQty(f.recipe.servings) + (f.recipe.servings === 1 ? ' serving' : ' servings')
+        : [f.brand, L.fmtQty(f.base_qty) + ' ' + f.base_unit].filter(Boolean).join(' · ');
       return '<div class="item plain' + (f.archived ? ' archived' : '') + '" data-action="food-open" data-id="' + esc(f.id) + '">' +
-        itemRow(f.name, [f.brand, L.fmtQty(f.base_qty) + ' ' + f.base_unit].filter(Boolean).join(' · '), L.fmtCal(f.calories)) + '</div>';
+        itemRow(f.name, sub, L.fmtCal(f.calories)) + '</div>';
     }).join('') +
       (archivedCount ? '<p class="count-line"><a href="#" data-action="toggle-archived">' + (view.showArchived ? 'Hide' : 'Show') + ' ' + archivedCount + ' archived</a></p>' : '');
   }
@@ -621,7 +637,9 @@
         return '<label class="ff-nut" for="ff-n-' + n.key + '"><span>' + esc(n.label) + '</span>' +
           '<input type="number" id="ff-n-' + n.key + '" data-nut="' + n.key + '" step="any" min="0" inputmode="decimal" value="' + esc(numVal(v)) + '">' +
           '<span class="u">' + n.unit + '</span></label>';
-      }).join('') + '</div></form>' +
+      }).join('') + '</div>' +
+      (food ? '<button type="button" class="ff-addunit ff-to-recipe" data-action="ff-to-recipe" data-id="' + esc(food.id) + '">' + ICON.plusCircle + 'Turn into a recipe</button>' : '') +
+      '</form>' +
       '<div class="screen-foot">' +
       (food ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button>' : '') +
       '<span></span><button type="submit" form="food-form" class="btn-primary">Save</button></div>';
@@ -698,12 +716,258 @@
     var fields = { name: name, brand: brand, base_qty: qty, base_unit: unit, calories: cal, nutrients: L.cleanNutrients(nutrients), units: units };
     var row = existing ? Object.assign({}, existing, fields, { source: foodDraft.source || existing.source })
       : L.makeFood(uuid(), Object.assign(fields, { source: foodDraft.source }));
-    save('foods', [row]).then(function () { closeSheet(); renderFoods(); toast(existing ? 'Saved ' + name : 'Added ' + name); });
+    var more = L.refreshRecipes(state.foods.filter(function (x) { return x.id !== row.id; }).concat([row]), row.id);
+    save('foods', [row].concat(more)).then(function () {
+      closeSheet(); renderFoods();
+      toast((existing ? 'Saved ' : 'Added ') + name + (more.length ? ' and updated ' + plural(more.length, 'recipe') : ''));
+    });
   }
   function pasteFromClipboard() {
     if (!navigator.clipboard || !navigator.clipboard.readText) { $('ff-paste').focus(); toast('Long-press the box to paste'); return; }
     navigator.clipboard.readText().then(function (t) { $('ff-paste').value = t; applyPaste(t); })
       .catch(function () { $('ff-paste').focus(); toast('Long-press the box to paste'); });
+  }
+
+  /* ---------- combos (plan in misc/combos-and-recipes.md) ----------
+     Saved combos live in state.combos; suggestions come from Logic.commonCombos() over all history. */
+  var commonCache = { entries: null, list: [] };
+  function commonList() {
+    if (commonCache.entries !== state.entries) commonCache = { entries: state.entries, list: L.commonCombos(state.entries) };
+    return commonCache.list;
+  }
+  function savedByKey() {
+    var m = {};
+    L.live(state.combos).forEach(function (c) { m[L.comboKey(c.items || [])] = c; });
+    return m;
+  }
+  // Suggestions whose foods all still exist and aren't archived.
+  function usableSuggestions() {
+    var by = foodsById();
+    return commonList().filter(function (g) {
+      return g.food_ids.every(function (id) { var f = by[id]; return f && !f.deleted_at && !f.archived; });
+    });
+  }
+  function suggestionByKey(key) { return commonList().filter(function (g) { return g.key === key; })[0]; }
+  function comboByIdNow(id) { return state.combos.filter(function (c) { return c.id === id; })[0]; }
+  function itemsCal(items) {
+    var by = foodsById();
+    return items.reduce(function (s, it) { var f = by[it.food_id], sc = f && L.scaleFood(f, it.qty, it.unit); return s + (sc ? sc.calories : 0); }, 0);
+  }
+  function itemsNames(items) {
+    var by = foodsById(), seen = {}, out = [];
+    items.forEach(function (it) { if (!seen[it.food_id]) { seen[it.food_id] = true; out.push(by[it.food_id] ? by[it.food_id].name : 'Missing food'); } });
+    return out;
+  }
+  function comboRow(name, sub, cal, attrs, extra, cls) {
+    return '<div class="item plain combo-item' + (cls ? ' ' + cls : '') + '" ' + attrs + '><div class="main"><div class="n">' + name + '</div>' +
+      '<div class="s">' + esc(sub) + '</div></div><div class="k' + (extra ? ' tight' : '') + '">' + L.fmtCal(cal) + '</div>' + (extra || '') + '</div>';
+  }
+  function slotWord(slot) { return slot === 'am_snack' || slot === 'pm_snack' ? L.SLOT_LABELS[slot].replace('snack', 'snacks') : L.SLOT_LABELS[slot].toLowerCase(); }
+
+  // Add page: saved combos for this meal, then up to two suggestions that aren't saved yet.
+  function renderAddCombos() {
+    var saved = L.rankCombos(state.combos, state.entries, { slot: adding.slot, today: L.localDateISO(), query: adding.query });
+    if (!adding.query) saved = saved.slice(0, 4);
+    var keys = savedByKey(), sugg = adding.query ? [] : usableSuggestions().filter(function (g) {
+      return g.slot === adding.slot && !keys[g.key];
+    }).slice(0, 2);
+    var h = saved.map(function (c) {
+      return comboRow(esc(c.name), itemsNames(c.items).join(' · '), itemsCal(c.items), 'data-action="add-combo" data-id="' + esc(c.id) + '"', '', adding.added['c:' + c.id] ? 'added' : '');
+    }).join('') + sugg.map(function (g) {
+      return comboRow(esc(L.comboName(g.items, foodsById())) + '<span class="tag">Suggested</span>', itemsNames(g.items).join(' · '), itemsCal(g.items),
+        'data-action="add-suggestion" data-key="' + esc(g.key) + '"', '<button class="save-link" data-action="suggest-save" data-key="' + esc(g.key) + '" data-back="add">Save</button>',
+        adding.added['s:' + g.key] ? 'added' : '');
+    }).join('');
+    $('add-combos').innerHTML = h ? '<div class="band-label">Combos</div>' + h : '';
+  }
+  function addItems(items, mark) {
+    setBasket(L.basketAdd(basket, items.map(function (it) { return { key: uuid(), food_id: it.food_id, qty: it.qty, unit: it.unit }; }),
+      { kind: 'new', slot: adding ? adding.slot : null, viewDate: view.date, today: L.localDateISO(), nowSlot: L.slotNow() }));
+    if (adding && mark) { adding.added[mark] = true; renderAddCombos(); renderAddFoot(); }
+  }
+  function usableItems(items) {
+    var by = foodsById();
+    var ok = items.filter(function (it) { var f = by[it.food_id]; return f && !f.deleted_at && L.unitFactor(f, it.unit) !== null; });
+    if (ok.length < items.length) toast(plural(items.length - ok.length, 'food') + ' in it no longer exist' + (items.length - ok.length === 1 ? 's' : ''));
+    return ok;
+  }
+
+  // Save sheet for a new combo (from the basket, a suggestion, or rename). `back` says where to return.
+  var comboSave = null; // { items, back, slot, renameId }
+  function openComboSave(ctx) {
+    comboSave = ctx;
+    var rename = ctx.renameId ? comboByIdNow(ctx.renameId) : null;
+    var items = rename ? rename.items : ctx.items;
+    var name = rename ? rename.name : ctx.name || L.comboName(items, foodsById());
+    var by = foodsById();
+    showSheet('combo-save', '<h2>' + (rename ? 'Rename combo' : 'Save as combo') + '</h2><form id="combo-form" autocomplete="off" novalidate>' +
+      '<div class="field"><label for="cs-name">Name</label><input type="text" id="cs-name" value="' + esc(name) + '"></div></form>' +
+      '<p class="sheet-sub cs-sub">' + plural(items.length, 'food') + ' · ' + L.fmtCal(itemsCal(items)) + ' cal' + (ctx.back === 'basket' ? ', with the amounts in the basket' : '') + '</p>' +
+      '<div class="list">' + items.map(function (it) {
+        var f = by[it.food_id];
+        return '<div class="row"><span class="row-name">' + esc(f ? f.name : 'Missing food') + '</span><span class="row-cal">' + esc(L.fmtQty(it.qty) + ' ' + it.unit) + '</span></div>';
+      }).join('') + '</div>' +
+      '<div class="form-actions"><button class="btn-plain" data-action="combo-save-cancel">Cancel</button>' +
+      '<button class="btn-primary" type="submit" form="combo-form">Save</button></div>');
+  }
+  function comboSaveDone() {
+    var ctx = comboSave; comboSave = null;
+    if (!ctx) return closeSheet();
+    if (ctx.back === 'basket') openBasket();
+    else if (ctx.back === 'add') openAdd(ctx.slot);
+    else if (ctx.back === 'combo') openCombo(ctx.renameId);
+    else { closeSheet(); render(); }
+  }
+  function submitComboSave() {
+    var ctx = comboSave, name = $('cs-name').value.trim();
+    if (!ctx) return;
+    if (!name) { toast('Give the combo a name'); return; }
+    var same = L.comboNamed(state.combos, name, ctx.renameId);
+    var row, msg;
+    if (ctx.renameId) {
+      if (same) { toast('There is already a combo called ' + same.name); return; }
+      row = Object.assign({}, comboByIdNow(ctx.renameId), { name: name }); msg = 'Renamed to ' + name;
+    } else if (same) {
+      row = Object.assign({}, same, { items: L.makeCombo('', name, ctx.items).items }); msg = 'Updated ' + same.name;
+    } else {
+      row = L.makeCombo(uuid(), name, ctx.items); msg = 'Saved ' + name;
+    }
+    save('combos', [row]).then(function () { toast(msg); comboSaveDone(); });
+  }
+
+  function openCombo(id) {
+    var c = comboByIdNow(id); if (!c) return;
+    var by = foodsById();
+    showSheet('combo', '<h2>' + esc(c.name) + '</h2>' + bigCal(itemsCal(c.items), plural(c.items.length, 'food')) +
+      '<div class="list">' + c.items.map(function (it) {
+        var f = by[it.food_id], sc = f && L.scaleFood(f, it.qty, it.unit);
+        return '<div class="row"><span class="row-name">' + esc(f ? f.name : 'Missing food') + '</span><span class="row-cal">' +
+          esc(L.fmtQty(it.qty) + ' ' + it.unit) + (sc ? ' · ' + L.fmtCal(sc.calories) : '') + '</span></div>';
+      }).join('') + '</div>' +
+      '<div class="form-actions"><button class="btn-plain danger" data-action="combo-delete" data-id="' + esc(c.id) + '">Delete</button>' +
+      '<button class="btn-plain" data-action="combo-rename" data-id="' + esc(c.id) + '">Rename</button><span class="spacer"></span>' +
+      '<button class="btn-primary" data-action="combo-basket" data-id="' + esc(c.id) + '">Add to basket</button></div>');
+  }
+  function deleteCombo(id) {
+    var c = comboByIdNow(id); if (!c) return;
+    save('combos', [Object.assign({}, c, { deleted_at: new Date().toISOString() })]).then(function () {
+      closeSheet(); render();
+      toast('Deleted ' + c.name, { label: 'Undo', fn: function () { save('combos', [Object.assign({}, c, { deleted_at: null })]).then(render); } });
+    });
+  }
+  function renderComboList() {
+    var list = L.rankCombos(state.combos, state.entries, { query: view.foodQuery });
+    $('food-count').textContent = plural(list.length, 'combo');
+    $('food-list').innerHTML = list.map(function (c) {
+      return comboRow(esc(c.name), itemsNames(c.items).join(' · '), itemsCal(c.items), 'data-action="combo-open" data-id="' + esc(c.id) + '"');
+    }).join('') + (list.length ? '' : '<p class="empty-note">' + (view.foodQuery ? 'No matching combos' : 'No combos yet') + '</p>') +
+      '<p class="count-line">Save a combo from the basket, or from Common combinations in Trends.</p>';
+  }
+
+  // Trends: foods often logged in the same meal, from all history.
+  function commonCombosHTML() {
+    var keys = savedByKey(), by = foodsById();
+    var list = usableSuggestions().slice(0, 8);
+    if (!list.length) return '';
+    return '<div class="band-label trend-combos">Common combinations</div>' + list.map(function (g) {
+      var names = itemsNames(g.items);
+      var sub = g.count + ' meals, mostly ' + slotWord(g.slot) + (names.length > 2 ? ' · ' + names.join(' · ') : '');
+      var saved = keys[g.key];
+      return comboRow(esc(L.comboName(g.items, by)), sub, itemsCal(g.items), '', saved
+        ? '<span class="save-link done">Saved</span>'
+        : '<button class="save-link" data-action="suggest-save" data-key="' + esc(g.key) + '" data-back="trends">Save</button>', 'static');
+    }).join('') + '<p class="count-line">Foods logged together in at least 3 meals, from all your history.</p>';
+  }
+
+  /* ---------- recipes: a food made from other foods, logged by the serving ---------- */
+  var recipeDraft = null; // { id, convert, name, servings, items: [{ key, food_id, qty, unit }] }
+  function openNewChoice() {
+    showSheet('new', '<h2>New</h2><button class="choice" data-action="new-food"><b>Food</b><span>Paste from Food label reader, or type it in</span></button>' +
+      '<button class="choice" data-action="new-recipe"><b>Recipe</b><span>Made from foods you already have; logs by the serving</span></button>');
+  }
+  function openRecipe(food, convert) {
+    recipeDraft = {
+      id: food ? food.id : '', convert: !!convert, name: food ? food.name : '',
+      servings: food && food.recipe ? food.recipe.servings : '',
+      items: food && food.recipe ? food.recipe.items.map(function (it) { return { key: uuid(), food_id: it.food_id, qty: it.qty, unit: it.unit }; }) : []
+    };
+    renderRecipePage();
+  }
+  function renderRecipePage() {
+    var d = recipeDraft, food = d.id ? foodById(d.id) : null, by = foodsById();
+    adding = null;
+    var h = '<div class="screen-head"><button class="ibtn" data-action="sheet-close" aria-label="Close">' + ICON.close + '</button>' +
+      '<h2>' + (d.convert ? 'Turn into a recipe' : food ? 'Edit recipe' : 'New recipe') + '</h2></div>' +
+      '<form id="recipe-form" class="screen-body ff" autocomplete="off" novalidate><div class="ff-main">' +
+      '<div class="field"><label for="rf-name">Name</label><input type="text" id="rf-name" value="' + esc(d.name) + '"></div>' +
+      '<label class="servings" for="rf-servings"><span>Makes</span><input type="number" id="rf-servings" step="any" min="0" inputmode="decimal" value="' + esc(d.servings === '' ? '' : L.fmtQty(d.servings)) + '"><span>servings</span></label></div>' +
+      '<div class="band-label">Ingredients</div><div id="rf-list">' + (d.items.length ? d.items.map(function (it) {
+        var f = by[it.food_id], k = esc(it.key);
+        var unit = f && L.unitsOf(f).length > 1
+          ? '<label class="pick"><span>' + esc(it.unit) + '</span><select data-rf-unit="' + k + '" aria-label="Unit">' + unitOptions(f, it.unit) + '</select></label>'
+          : esc(it.unit);
+        var content = '<div class="bgrid"><input type="number" step="any" min="0" inputmode="decimal" data-rf-qty="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
+          '<div class="u">' + unit + '</div><div class="k" data-rf-cal="' + k + '"></div>' +
+          '<div class="n">' + esc(f ? f.name : 'Missing food') + '</div></div>';
+        return swipeRow(actBtn('act-delete', 'Remove', 'rf-remove', 'data-key="' + k + '"'), content, 'basket-row');
+      }).join('') : '<p class="empty-note rf-empty">No ingredients yet</p>') + '</div>' +
+      '<button type="button" class="ff-addunit" data-action="rf-add">' + ICON.plusCircle + 'Add an ingredient</button>' +
+      '<div class="total-band static" id="rf-total"></div><div class="macros" id="rf-macros"></div><div class="rf-whole" id="rf-whole"></div>' +
+      '<div class="band-label">Nutrients per serving</div><div id="rf-nuts"></div></form>' +
+      '<div class="screen-foot">' + (food && !d.convert ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button>' : '') +
+      '<span></span><button type="submit" form="recipe-form" class="btn-primary">Save</button></div>';
+    showSheet('recipe', h, 'full');
+    updateRecipeTotals();
+  }
+  function updateRecipeTotals() {
+    var d = recipeDraft, servings = d.servings > 0 ? d.servings : 1;
+    var t = L.recipeTotals({ servings: servings, items: d.items }, foodsById());
+    t.lines.forEach(function (l) {
+      var c = document.querySelector('[data-rf-cal="' + CSS.escape(l.item.key) + '"]');
+      if (c) c.textContent = l.scaled ? L.fmtCal(l.scaled.calories) : '–';
+    });
+    var any = d.items.length > 0;
+    $('rf-total').innerHTML = 'Per serving<span class="k">' + (any ? L.fmtCal(t.calories) + ' cal' : '–') + '</span>';
+    function mac(key, label) { var v = t.nutrients[key]; return '<div><b>' + (v === null ? '–' : L.fmtAmount(v, 'g') + ' g') + '</b> ' + label + '</div>'; }
+    $('rf-macros').innerHTML = mac('protein_g', 'protein') + mac('carbs_g', 'carbs') + mac('fat_g', 'fat');
+    $('rf-whole').textContent = 'Whole recipe: ' + L.fmtCal(t.whole) + ' cal' + (d.servings > 0 ? '' : ' · fill in the servings');
+    $('rf-nuts').innerHTML = L.NUTRIENTS.map(function (n) {
+      var v = t.nutrients[n.key], k = t.known[n.key];
+      var note = !any ? '' : !k.known ? 'No values' : k.known < k.of ? k.known + ' of ' + k.of + ' ingredients' : '';
+      return '<div class="ff-nut rf-nut"><span>' + esc(n.label) + (note ? '<small>' + note + '</small>' : '') + '</span>' +
+        '<span class="v">' + (v === null ? '–' : esc(L.fmtAmount(v, n.unit === 'g' ? 'g' : n.unit))) + '</span><span class="u">' + n.unit + '</span></div>';
+    }).join('');
+  }
+  function readRecipeHead() {
+    if (!recipeDraft || !$('rf-name')) return;
+    recipeDraft.name = $('rf-name').value;
+    var sv = $('rf-servings').value.trim();
+    recipeDraft.servings = sv === '' ? '' : parseFloat(sv) || 0;
+  }
+  function pickIngredient(f) {
+    var last = L.lastUsed(state.entries, f);
+    recipeDraft.items.push({ key: uuid(), food_id: f.id, qty: last.qty, unit: last.unit });
+    renderRecipePage();
+    var body = $('recipe-form'); if (body) body.scrollTop = $('rf-list').offsetTop + $('rf-list').offsetHeight - 200;
+  }
+  function submitRecipe() {
+    readRecipeHead();
+    var d = recipeDraft, name = d.name.trim();
+    if (!name) { toast('Give the recipe a name'); return; }
+    if (!(d.servings > 0)) { toast('Fill in how many servings it makes'); return; }
+    if (!d.items.length) { toast('Add at least one ingredient'); return; }
+    if (d.items.some(function (it) { return !(it.qty > 0); })) { toast('Each ingredient needs an amount'); return; }
+    var by = foodsById(), t = L.recipeTotals({ servings: d.servings, items: d.items }, by);
+    if (!t.ok) { toast('An ingredient is missing'); return; }
+    var existing = d.id ? foodById(d.id) : null;
+    var same = L.sameFood(state.foods, name, existing ? existing.brand : null, d.id);
+    if (same) { toast('You already have a food called ' + same.name); return; }
+    var base = existing || L.makeFood(uuid(), { name: name, base_qty: 1, base_unit: 'serving', calories: 0, source: 'manual' });
+    var row = L.recipeFood(Object.assign({}, base, { name: name }), { servings: d.servings, items: d.items }, by);
+    save('foods', [row]).then(function () {
+      closeSheet(); renderFoods();
+      toast((existing ? 'Saved ' : 'Added ') + name + ' · ' + L.fmtCal(row.calories) + ' cal per serving');
+    });
   }
 
   /* ---------- export ---------- */
@@ -828,8 +1092,28 @@
     }
     else if (a === 'week-open') openWeek(el.dataset.start);
     else if (a === 'week-day') { closeSheet(); view.date = el.dataset.date; setTab('day'); }
-    else if (a === 'food-new') openFoodForm(null);
-    else if (a === 'food-open') openFoodForm(foodById(el.dataset.id));
+    else if (a === 'food-new') openNewChoice();
+    else if (a === 'new-food') openFoodForm(null);
+    else if (a === 'new-recipe') openRecipe(null);
+    else if (a === 'food-open') { var fo = foodById(el.dataset.id); if (fo && fo.recipe) openRecipe(fo); else openFoodForm(fo); }
+    else if (a === 'ff-to-recipe') openRecipe(foodById(el.dataset.id), true);
+    else if (a === 'foods-mode') { view.foodsMode = el.dataset.mode; renderFoods(); }
+    else if (a === 'add-combo') { var ac = comboByIdNow(el.dataset.id), ai = ac ? usableItems(ac.items) : []; if (ai.length) addItems(ai, 'c:' + ac.id); }
+    else if (a === 'add-suggestion') { var sg = suggestionByKey(el.dataset.key); if (sg) addItems(sg.items, 's:' + sg.key); }
+    else if (a === 'suggest-save') { var ss = suggestionByKey(el.dataset.key); if (ss) openComboSave({ items: ss.items, back: el.dataset.back, slot: adding && adding.slot }); }
+    else if (a === 'combo-save-basket') openComboSave({ items: basket.items, back: 'basket' });
+    else if (a === 'combo-save-cancel') comboSaveDone();
+    else if (a === 'combo-open') openCombo(el.dataset.id);
+    else if (a === 'combo-delete') deleteCombo(el.dataset.id);
+    else if (a === 'combo-rename') openComboSave({ renameId: el.dataset.id, back: 'combo' });
+    else if (a === 'combo-basket') { var cb = comboByIdNow(el.dataset.id), ci = cb ? usableItems(cb.items) : []; if (ci.length) { adding = null; addItems(ci); openBasket(); } }
+    else if (a === 'add-back') { if (recipeDraft) renderRecipePage(); else closeSheet(); }
+    else if (a === 'rf-add') { readRecipeHead(); openAdd(null, true); }
+    else if (a === 'rf-remove') {
+      readRecipeHead();
+      recipeDraft.items = recipeDraft.items.filter(function (it) { return it.key !== el.dataset.key; });
+      renderRecipePage();
+    }
     else if (a === 'food-archive') {
       var f = foodById(el.dataset.id);
       save('foods', [Object.assign({}, f, { archived: !f.archived })]).then(function () {
@@ -861,6 +1145,11 @@
     else if (t.id === 'add-search') { adding.query = t.value; renderAddList(); }
     else if (t.id === 'en-qty') updateEntryDraft();
     else if (t.dataset && t.dataset.bkQty) editBasketItem(t.dataset.bkQty, { qty: parseFloat(t.value) || 0 });
+    else if (t.id === 'rf-name' || t.id === 'rf-servings') { readRecipeHead(); if (t.id === 'rf-servings') updateRecipeTotals(); }
+    else if (t.dataset && t.dataset.rfQty && recipeDraft) {
+      recipeDraft.items.forEach(function (it) { if (it.key === t.dataset.rfQty) it.qty = parseFloat(t.value) || 0; });
+      updateRecipeTotals();
+    }
   });
   document.addEventListener('change', function (ev) {
     if (ev.target.id === 'import-file' && ev.target.files[0]) {
@@ -879,9 +1168,16 @@
     else if (t.id === 'bk-date' && t.value) { setBasket(Object.assign({}, basket, { date: t.value })); renderWhen(); }
     else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: t.value })); renderWhen(); }
     else if (t.dataset && t.dataset.bkUnit) { t.previousElementSibling.textContent = t.value; editBasketItem(t.dataset.bkUnit, { unit: t.value }); }
+    else if (t.dataset && t.dataset.rfUnit && recipeDraft) {
+      t.previousElementSibling.textContent = t.value;
+      recipeDraft.items.forEach(function (it) { if (it.key === t.dataset.rfUnit) it.unit = t.value; });
+      updateRecipeTotals();
+    }
   });
   document.addEventListener('submit', function (ev) {
     if (ev.target.id === 'food-form') { ev.preventDefault(); submitFoodForm(); }
+    else if (ev.target.id === 'recipe-form') { ev.preventDefault(); submitRecipe(); }
+    else if (ev.target.id === 'combo-form') { ev.preventDefault(); submitComboSave(); }
   });
   // A day left open past midnight moves on to the new today when the app comes back.
   var lastToday = view.date;

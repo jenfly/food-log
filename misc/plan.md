@@ -34,7 +34,7 @@ Stages 1 to 4 are enough to stop logging in Track. Finish and check each stage b
    - Done when the pizza example saves correctly and half a pizza logs as 450 calories.
 5. **Trends.** Add averages, the weekly chart and the nutrient picker.
    - Done when Oct 22 to Jan 8 shows 1,770 over 79 days.
-6. **Combos.** Add saved combos, saving a basket as a combo, and suggestions from history.
+6. **Combos and recipes.** Add saved combos, saving a basket as a combo, and suggestions from history; recipes as foods made from other foods ([combos-and-recipes.md](combos-and-recipes.md)).
    - Done when banana + yogurt and the kale salad kit both appear as suggestions.
 
 
