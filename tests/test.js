@@ -391,9 +391,9 @@ test('refreshRecipes recalculates recipes that use a changed food', () => {
   const r2 = L.recipeFood(L.makeFood('r2', { name: 'Toast', base_qty: 1, base_unit: 's', calories: 0 }), { servings: 1, items: [{ food_id: 'toast', qty: 1, unit: 'piece' }] }, { egg, toast });
   assert.equal(r1.calories, 224);
   const egg2 = Object.assign({}, egg, { calories: 80 });
-  const out = L.refreshRecipes([egg2, toast, r1, r2], 'egg');
+  const out = L.refreshRecipes([egg2, toast, r1, r2], 'egg').rows;
   assert.deepEqual(out.map((f) => [f.id, f.calories]), [['r1', 240]]);
-  assert.deepEqual(L.refreshRecipes([egg, toast, r1, r2], 'egg'), [], 'nothing changed');
+  assert.deepEqual(L.refreshRecipes([egg, toast, r1, r2], 'egg'), { rows: [], stuck: [] }, 'nothing changed');
 });
 
 test('recipe column is pushed only for recipe foods', () => {

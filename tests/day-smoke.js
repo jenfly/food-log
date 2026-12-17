@@ -390,9 +390,17 @@ test('recipes: build from ingredients, per-serving totals, recalculated when a f
   await click($('[data-action="rf-add"]'));
   await click($('#add-list [data-id="f-milk"]'));
   await submit('recipe-form');
+  // Past entries use "large" (220 cal); a serving is now 9.17 cal, so it asks what a large one is.
+  assert.ok($('#ask-layer'), 'asks about the old unit');
+  assert.match($('#ask-title').textContent, /You changed large to serving\. Past entries still use large\./);
+  assert.equal($('#ask-x').value, '24');
+  await click($('#ask-diff'));
+  await click($('[data-action="ask-ok"]'));
+  assert.ok(!$('#ask-layer'));
   foods = await w.__store.all('foods');
   const ck = foods.find((f) => f.id === 'f-cookie');
   assert.deepEqual([ck.recipe.servings, ck.base_unit, Math.round(ck.calories * 100) / 100], [12, 'serving', 9.17]);
+  assert.deepEqual(ck.units, [{ unit: 'whole recipe', factor: 12 }, { unit: 'large', factor: 24 }]);
 });
 
 test('food photos: rows show photo or placeholder; add, keep, remove and paste with a photo', async () => {
@@ -538,6 +546,138 @@ test('thumbnail import: preview, ticks, skipped items, only thumb changes, one u
   await pickFile('{"hello": 1}');
   assert.ok(!$('.ti-row'));
   assert.match($('#toast').textContent, /not a thumbnails file/);
+});
+
+/* ---------- renaming foods and changing units (misc/data-and-sync.md) ---------- */
+async function brocHistory(L, store, food) {
+  const today = L.localDateISO(), y = L.addDays(today, -1);
+  const broc = L.makeFood('f-broc', { name: 'broccoli', base_qty: 4, base_unit: 'floret', calories: 14, nutrients: { protein_g: 1.2 } });
+  const rice = L.makeFood('f-rice', { name: 'Rice', base_qty: 1, base_unit: 'cup', calories: 200 });
+  const es = [L.makeEntry('b1', broc, 4, 'floret', y, 'dinner', '2026-01-01T00:00:00Z'), L.makeEntry('b2', rice, 1, 'cup', y, 'dinner', '2026-01-01T00:00:01Z')];
+  await store.putLocal('foods', [Object.assign({}, broc, food || {}), rice]);
+  await store.putLocal('entries', es);
+  return { today, y };
+}
+function smokeHelpers(t) {
+  const submit = async (id) => { t.$('#' + id).dispatchEvent(new t.w.Event('submit', { bubbles: true, cancelable: true })); await settle(); };
+  const food = async (id) => (await t.w.__store.all('foods')).find((f) => f.id === id);
+  const editFood = async (id, fields) => {
+    await t.click(t.$('.tab[data-tab="foods"]'));
+    await t.click(t.$(`[data-action="food-open"][data-id="${id}"]`));
+    for (const [k, v] of Object.entries(fields)) await t.input(t.$('#ff-' + k), v);
+    await submit('food-form');
+  };
+  const copyDinner = async () => {
+    await t.click(t.$('.tab[data-tab="day"]'));
+    await t.click(t.$('[data-action="day-prev"]'));
+    await t.click(t.$('[data-action="meal-copy"][data-slot="dinner"]'));
+  };
+  return { submit, food, editFood, copyDinner };
+}
+
+test('rename: past days show the new name, entries are not edited, a copy logs with the right calories', async () => {
+  const t = await boot(async (L, store) => { await brocHistory(L, store); });
+  const h = smokeHelpers(t), before = JSON.stringify(await t.entries());
+  await h.editFood('f-broc', { name: 'Broccoli', unit: 'florets' });
+  assert.ok(!t.$('#ask-layer'), 'floret to florets is a rename: no question');
+  assert.deepEqual((await h.food('f-broc')).units, [{ unit: 'floret', factor: 1, renamed_to: 'florets' }]);
+  assert.equal(JSON.stringify(await t.entries()), before, 'no entry changed');
+  await t.click(t.$('.tab[data-tab="day"]'));
+  await t.click(t.$('[data-action="day-prev"]'));
+  const row = t.$('[data-action="entry-open"][data-id="b1"]').textContent;
+  assert.match(row, /Broccoli/); assert.match(row, /4 florets/); assert.match(row, /14/);
+  await t.click(t.$('[data-action="meal-copy"][data-slot="dinner"]'));
+  assert.ok(!t.$('#ask-layer'));
+  assert.deepEqual(t.$$('#bk-list .bgrid .u').map((u) => u.textContent), ['florets', 'cup']);
+  assert.equal(t.$('#bk-log').disabled, false);
+  assert.ok(t.$('#bk-why').hidden);
+  await t.click(t.$('#bk-log'));
+  const logged = (await t.entries()).filter((e) => e.log_date === t.L.localDateISO());
+  assert.deepEqual(logged.map((e) => [e.food_name, e.unit, e.calories]).sort(), [['Broccoli', 'florets', 14], ['Rice', 'cup', 200]]);
+});
+
+test('floret to g asks; Cancel goes back to the form unsaved; the answer converts and copies log right', async () => {
+  const t = await boot(async (L, store) => { await brocHistory(L, store); });
+  const h = smokeHelpers(t);
+  await h.editFood('f-broc', { name: 'Broccoli', unit: 'g', qty: '100', cal: '34' });
+  assert.ok(t.$('#ask-layer'), 'asks');
+  assert.equal(t.$('#ask-title').textContent, 'You changed floret to g. A past entry still uses floret.');
+  assert.equal(t.$('#ask-x').value, '10.294');
+  await t.click(t.$('[data-action="ask-ok"]'));
+  assert.equal(t.$('#ask-err').textContent, 'Choose one', 'Save needs a choice');
+  await t.click(t.$('.ask [data-action="ask-cancel"]'));
+  assert.ok(!t.$('#ask-layer') && t.$('#food-form'), 'back on the form');
+  assert.equal((await h.food('f-broc')).base_unit, 'floret', 'nothing saved');
+  await h.submit('food-form');
+  await t.input(t.$('#ask-x'), '11');
+  assert.ok(t.$('#ask-diff').checked, 'typing a number picks Different unit');
+  await t.click(t.$('[data-action="ask-ok"]'));
+  const f = await h.food('f-broc');
+  assert.deepEqual([f.name, f.base_unit, f.units], ['Broccoli', 'g', [{ unit: 'floret', factor: 11 }]]);
+  await h.copyDinner();
+  assert.ok(!t.$('#ask-layer'));
+  assert.deepEqual(t.$$('#bk-list .k').map((k) => k.textContent), ['15', '200'], '4 floret = 44 g = 15 cal');
+  assert.equal(t.$('#bk-log').disabled, false);
+});
+
+test('a food edited before this fix: the matching unit is repaired at start; entries never change', async () => {
+  const t = await boot(async (L, store) => { await brocHistory(L, store, { name: 'Broccoli', base_unit: 'florets' }); });
+  const h = smokeHelpers(t);
+  assert.deepEqual((await h.food('f-broc')).units, [{ unit: 'floret', factor: 1, renamed_to: 'florets' }]);
+  assert.match(t.$('#toast').textContent, /Kept old units working for Broccoli/);
+  assert.equal((await t.entries()).find((e) => e.id === 'b1').unit, 'floret');
+});
+
+test('a food edited before this fix with a different unit: asked on copy; the basket row says what to fix', async () => {
+  const t = await boot(async (L, store) => { await brocHistory(L, store, { name: 'Broccoli', base_unit: 'g', base_qty: 100, calories: 34 }); });
+  const h = smokeHelpers(t);
+  assert.deepEqual((await h.food('f-broc')).units, [], 'not guessed');
+  await h.copyDinner();
+  assert.ok(t.$('#ask-layer'), 'asks on copy');
+  assert.match(t.$('#ask-title').textContent, /^Broccoli no longer has the unit floret\. A past entry and your basket still use floret\.$/);
+  await t.click(t.$('.ask [data-action="ask-cancel"]'));
+  assert.match(t.$('#bk-list').textContent, /Choose a unit for Broccoli/);
+  assert.equal(t.$('#bk-log').disabled, true);
+  assert.equal(t.$('#bk-why').textContent, 'To log: Choose a unit for Broccoli.');
+  assert.equal(t.$('[data-bk-unit]').value, 'floret', 'the picker shows the unit the item has');
+  await t.click(t.$('#bk-list [data-action="unit-fix"]'));
+  await t.input(t.$('#ask-x'), '11');
+  await t.click(t.$('[data-action="ask-ok"]'));
+  assert.deepEqual((await h.food('f-broc')).units, [{ unit: 'floret', factor: 11 }]);
+  assert.ok(!/Choose a unit/.test(t.$('#bk-list').textContent));
+  assert.equal(t.$('#bk-log').disabled, false);
+  assert.equal((await t.entries()).find((e) => e.id === 'b1').calories, 14, 'past calories stay');
+});
+
+test('picking a unit on the basket row also fixes it; a deleted food says so and offers Remove', async () => {
+  const t = await boot(async (L, store) => {
+    await brocHistory(L, store, { name: 'Broccoli', base_unit: 'g', base_qty: 100, calories: 34 });
+    const gone = Object.assign(L.makeFood('f-gone', { name: 'Old granola', base_qty: 1, base_unit: 'cup', calories: 400 }), { deleted_at: '2026-12-01T00:00:00Z' });
+    await store.putLocal('foods', [gone]);
+    await store.setMeta('basket', { date: L.localDateISO(), slot: 'breakfast', items: [{ key: 'k1', food_id: 'f-gone', qty: 1, unit: 'cup' }, { key: 'k2', food_id: 'f-broc', qty: 4, unit: 'floret' }] });
+  });
+  await t.click(t.$('#basket-btn'));
+  assert.match(t.$('#bk-list').textContent, /Old granola was deleted from your foods/);
+  assert.equal(t.$('#bk-why').textContent, 'To log: Remove Old granola, which is no longer in your foods (and 1 more item).');
+  await t.input(t.$('[data-bk-unit="k2"]'), 'g', 'change');
+  assert.ok(!/Choose a unit/.test(t.$('#bk-list').textContent));
+  await t.click(t.$('.bk-note [data-action="basket-remove"]'));
+  assert.equal(t.$$('#bk-list .bgrid').length, 1);
+  assert.equal(t.$('#bk-log').disabled, false);
+});
+
+test('an old entry whose unit the food lost can still have its amount edited', async () => {
+  const t = await boot(async (L, store) => { await brocHistory(L, store, { name: 'Broccoli', base_unit: 'g', base_qty: 100, calories: 34 }); });
+  await t.click(t.$('[data-action="day-prev"]'));
+  await t.click(t.$('[data-action="entry-open"][data-id="b1"]'));
+  assert.ok(t.$('#ask-layer'), 'asks when the entry is opened');
+  await t.click(t.$('.ask [data-action="ask-cancel"]'));
+  assert.match(t.$('.unit-note').textContent, /no longer has the unit floret/);
+  await t.input(t.$('#en-qty'), '8');
+  assert.match(t.$('#en-nut').textContent, /28/);
+  await t.click(t.$('[data-action="entry-save"]'));
+  const e = (await t.entries()).find((x) => x.id === 'b1');
+  assert.deepEqual([e.qty, e.unit, e.calories], [8, 'floret', 28]);
 });
 
 run().then(() => process.exit(process.exitCode || 0)); // the app keeps a sync timer running

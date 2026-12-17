@@ -49,12 +49,200 @@
     return out;
   }
 
-  /* ---------- amounts ---------- */
+  /* ---------- amounts ----------
+     `food.units` holds other units as { unit, factor } (1 unit = factor base units). A unit that was
+     renamed or replaced stays on the food as a hidden unit { unit, factor, renamed_to }, so entries,
+     combos, recipes and baskets that still use the old name keep working. Hidden units are never
+     listed; they show as the name they point to, and take that unit's factor. */
+  function findUnit(food, unit) {
+    var list = (food.units || []).filter(function (x) { return x && x.unit === unit; });
+    return list.filter(function (x) { return !x.renamed_to; })[0] || list[0] || null;
+  }
   // How many base units one `unit` is. 1 for the base unit; null if the food has no such unit.
-  function unitFactor(food, unit) {
+  function unitFactor(food, unit, depth) {
     if (!unit || unit === food.base_unit) return 1;
-    var u = (food.units || []).filter(function (x) { return x && x.unit === unit; })[0];
-    return u && isNum(u.factor) && u.factor > 0 ? u.factor : null;
+    var u = findUnit(food, unit);
+    if (!u) return null;
+    if (u.renamed_to && (depth || 0) < 8) {
+      var t = unitFactor(food, u.renamed_to, (depth || 0) + 1);
+      if (t !== null) return t;
+    }
+    return isNum(u.factor) && u.factor > 0 ? u.factor : null;
+  }
+  // The name a unit has now: a hidden unit's newest name, otherwise the unit itself.
+  function currentUnit(food, unit) {
+    var u = unit;
+    for (var i = 0; i < 8 && food && u !== food.base_unit; i++) {
+      var x = findUnit(food, u);
+      if (!x || !x.renamed_to) break;
+      u = x.renamed_to;
+    }
+    return food && (u === food.base_unit || (findUnit(food, u) && !findUnit(food, u).renamed_to)) ? u : unit;
+  }
+  // Calories in one `unit` of a food, or null if the unit is unknown.
+  function calPerUnit(food, unit) {
+    var f = unitFactor(food, unit);
+    return f === null || !isNum(food.calories) || !(food.base_qty > 0) ? null : food.calories * f / food.base_qty;
+  }
+  // Two calories-per-unit values count as the same unit when both are above 0 and within 1%.
+  function sameCal(a, b) { return isNum(a) && isNum(b) && a > 0 && b > 0 && Math.abs(a - b) <= 0.01 * Math.max(a, b); }
+  function round3(v) { return Math.round(v * 1000) / 1000; }
+  function round6(v) { return Math.round(v * 1e6) / 1e6; }
+
+  // Tidy a food's units: visible units first (no duplicates, not the base unit), then hidden ones.
+  // A hidden unit whose name is visible again is dropped; the rest point at the newest visible
+  // name (following older renames) and carry that unit's factor.
+  function normalizeUnits(baseUnit, units) {
+    var visible = [], names = {}, hidden = [], seenHidden = {};
+    names[baseUnit] = true;
+    (units || []).forEach(function (u) {
+      if (!u || !u.unit || u.renamed_to) return;
+      if (names[u.unit]) return;
+      names[u.unit] = true; visible.push({ unit: u.unit, factor: u.factor });
+    });
+    var byName = {};
+    (units || []).forEach(function (u) { if (u && u.unit && u.renamed_to && !byName[u.unit]) byName[u.unit] = u; });
+    (units || []).forEach(function (u) {
+      if (!u || !u.unit || !u.renamed_to || names[u.unit] || seenHidden[u.unit]) return;
+      seenHidden[u.unit] = true;
+      var t = u.renamed_to;
+      for (var i = 0; i < 8 && !names[t] && byName[t]; i++) t = byName[t].renamed_to;
+      if (!names[t]) { hidden.push({ unit: u.unit, factor: u.factor, renamed_to: u.renamed_to }); return; }
+      var tf = t === baseUnit ? 1 : visible.filter(function (v) { return v.unit === t; })[0].factor;
+      hidden.push({ unit: u.unit, factor: tf, renamed_to: t });
+    });
+    return visible.concat(hidden);
+  }
+
+  /* Where each unit of a food is used: { unit: { entries, combos, recipes, basket, last } }, where
+     `last` is the most recent live entry with that unit. d = { entries, combos, foods, basket }. */
+  function unitUses(foodId, d) {
+    var out = {};
+    function bump(unit, key) {
+      var u = out[unit] || (out[unit] = { entries: 0, combos: 0, recipes: 0, basket: 0, last: null });
+      u[key]++; return u;
+    }
+    (d.entries || []).forEach(function (e) {
+      if (e.deleted_at || e.food_id !== foodId) return;
+      var u = bump(e.unit, 'entries'), b = u.last;
+      if (!b || e.log_date > b.log_date || (e.log_date === b.log_date && byCreated(e, b) > 0)) u.last = e;
+    });
+    live(d.combos || []).forEach(function (c) { (c.items || []).forEach(function (it) { if (it.food_id === foodId) bump(it.unit, 'combos'); }); });
+    live(d.foods || []).forEach(function (f) {
+      if (f.recipe) (f.recipe.items || []).forEach(function (it) { if (it.food_id === foodId) bump(it.unit, 'recipes'); });
+    });
+    ((d.basket && d.basket.items) || []).forEach(function (it) { if (it.food_id === foodId) bump(it.unit, 'basket'); });
+    return out;
+  }
+  function addUses(a, b) { return { entries: a.entries + b.entries, combos: a.combos + b.combos, recipes: a.recipes + b.recipes, basket: a.basket + b.basket }; }
+  function noUses() { return { entries: 0, combos: 0, recipes: 0, basket: 0 }; }
+  function usedAny(u) { return u.entries + u.combos + u.recipes + u.basket > 0; }
+
+  function unitQuestion(from, to, kind, oldCPU, newCPU, uses) {
+    return { from: from, to: to, kind: kind, oldCPU: oldCPU, newCPU: newCPU, uses: uses,
+      suggest: oldCPU > 0 && newCPU > 0 ? round3(oldCPU / newCPU) : null };
+  }
+
+  /* Saving a food whose units changed. `old` is the saved food; `draft` has the new fields, with
+     `units` as the visible rows { unit, factor, orig } (orig: the name the row had when the form
+     opened). opts.uses comes from unitUses(); opts.answers maps an old unit to { same: true } or
+     { factor: n } (1 old unit = n of the new unit).
+     Each visible unit the food loses (the main unit changed, or another unit renamed or removed):
+       - not used anywhere: dropped;
+       - same calories per unit as its replacement: kept as a hidden unit pointing to it;
+       - otherwise answered: "same" makes it hidden, a factor keeps it as a visible unit (and if it
+         was the main unit, the other units' factors are converted, except ones edited in this save);
+       - otherwise returns { ask: question } for the first one, so the app can ask and call again.
+     Returns { food } when everything is settled. */
+  function planUnits(old, draft, opts) {
+    opts = opts || {};
+    var uses = opts.uses || {}, answers = opts.answers || {};
+    var oldHidden = (old.units || []).filter(function (u) { return u && u.renamed_to; });
+    var oldFactor = {};
+    (old.units || []).forEach(function (u) { if (u && !u.renamed_to) oldFactor[u.unit] = u.factor; });
+    var rows = (draft.units || []).map(function (r) { return { unit: r.unit, factor: r.factor, orig: r.orig || null }; });
+    rows.forEach(function (r) { r.edited = !(r.orig && oldFactor.hasOwnProperty(r.orig) && oldFactor[r.orig] === r.factor); });
+    var added = [], aliases = [], dropped = {};
+    var fields = {};
+    Object.keys(draft).forEach(function (k) { if (k !== 'units') fields[k] = draft[k]; });
+    function work() {
+      return Object.assign({}, old, fields, { units: rows.map(function (r) { return { unit: r.unit, factor: r.factor }; }).concat(added, oldHidden, aliases) });
+    }
+    function names() {
+      var n = {}; n[draft.base_unit] = true;
+      rows.concat(added).forEach(function (r) { n[r.unit] = true; });
+      return n;
+    }
+    function usesOf(U) {
+      var t = noUses();
+      Object.keys(uses).forEach(function (raw) { if (currentUnit(old, raw) === U) t = addUses(t, uses[raw]); });
+      return t;
+    }
+    // Settles one lost unit; returns a question if it needs an answer.
+    function settle(U, to, kind) {
+      var u = usesOf(U);
+      if (!usedAny(u)) { dropped[U] = true; return null; }
+      var w = work(), q = unitQuestion(U, to, kind, calPerUnit(old, U), calPerUnit(w, to), u);
+      var a = answers[U];
+      if (sameCal(q.oldCPU, q.newCPU) || (a && a.same)) {
+        aliases.push({ unit: U, factor: unitFactor(w, to), renamed_to: to });
+        return null;
+      }
+      if (a && a.factor > 0) {
+        added.push({ unit: U, factor: round6(a.factor * unitFactor(w, to)) });
+        if (kind === 'main') rows.forEach(function (r) { if (!r.edited) r.factor = round6(r.factor * a.factor); });
+        return null;
+      }
+      return q;
+    }
+    var q;
+    if (!names()[old.base_unit]) {
+      q = settle(old.base_unit, draft.base_unit, 'main');
+      if (q) return { ask: q };
+    }
+    var lost = unitsOf(old).slice(1).filter(function (U) { return !names()[U]; });
+    for (var i = 0; i < lost.length; i++) {
+      var U = lost[i], row = rows.filter(function (r) { return r.orig === U; })[0];
+      q = settle(U, row ? row.unit : draft.base_unit, row ? 'rename' : 'removed');
+      if (q) return { ask: q };
+    }
+    // Hidden units that only led to a dropped (unused) unit go with it.
+    var keepHidden = oldHidden.filter(function (h) { return !dropped[currentUnit(old, h.unit)]; });
+    var units = normalizeUnits(draft.base_unit, rows.map(function (r) { return { unit: r.unit, factor: r.factor }; }).concat(added, keepHidden, aliases));
+    return { food: Object.assign({}, old, fields, { units: units }) };
+  }
+
+  // Apply an answer to a repair question (from unitRepairs) to a food.
+  function answerUnit(food, q, ans) {
+    var f = unitFactor(food, q.to);
+    if (f === null) return food;
+    var add = ans && ans.same ? { unit: q.from, factor: f, renamed_to: q.to } : { unit: q.from, factor: round6(ans.factor * f) };
+    return Object.assign({}, food, { units: normalizeUnits(food.base_unit, (food.units || []).concat([add])) });
+  }
+
+  /* Foods edited before hidden units existed have lost units that entries, combos, recipes or the
+     basket still use. For each such unit: calories per unit from its most recent entry; if that
+     matches one of the food's units (main unit first) within 1%, it becomes a hidden unit pointing
+     there (`fixed`); otherwise a question is returned (`ask`). Only foods change. Safe to rerun.
+     onlyId limits the check to one food. */
+  function unitRepairs(d, onlyId) {
+    var fixed = [], ask = [];
+    live(d.foods || []).forEach(function (food) {
+      if (onlyId && food.id !== onlyId) return;
+      var uses = unitUses(food.id, d), add = [], qs = [];
+      Object.keys(uses).forEach(function (u) {
+        if (unitFactor(food, u) !== null) return;
+        var last = uses[u].last, cpu = last && last.qty > 0 && isNum(last.calories) ? last.calories / last.qty : null;
+        var match = unitsOf(food).filter(function (V) { return sameCal(cpu, calPerUnit(food, V)); })[0];
+        if (match) { add.push({ unit: u, factor: unitFactor(food, match), renamed_to: match }); return; }
+        var c = uses[u];
+        qs.push(unitQuestion(u, food.base_unit, 'repair', cpu, calPerUnit(food, food.base_unit), { entries: c.entries, combos: c.combos, recipes: c.recipes, basket: c.basket }));
+      });
+      var f = food;
+      if (add.length) { f = Object.assign({}, food, { units: normalizeUnits(food.base_unit, (food.units || []).concat(add)) }); fixed.push(f); }
+      qs.forEach(function (q) { q.food = f; ask.push(q); });
+    });
+    return { fixed: fixed, ask: ask };
   }
 
   // Calories and nutrients for qty × unit of a food. Unknown nutrients stay null.
@@ -264,7 +452,15 @@
   // The slot for "now": the nearest slot to the current time of day.
   function slotNow(d) { d = d || new Date(); return nearestSlot(d.getHours() + d.getMinutes() / 60); }
 
-  function unitsOf(food) { return [food.base_unit].concat((food.units || []).map(function (u) { return u.unit; })); }
+  // The units to choose from: the main unit, then the other visible units (hidden ones are left out).
+  function unitsOf(food) {
+    return [food.base_unit].concat((food.units || []).filter(function (u) { return u && !u.renamed_to && u.unit !== food.base_unit; }).map(function (u) { return u.unit; }));
+  }
+  // The name to show for an entry: the food's current name, or the saved copy if the food is gone.
+  function entryName(entry, foodsById) {
+    var f = foodsById[entry.food_id];
+    return f && f.name ? f.name : entry.food_name;
+  }
 
   // Amount last logged for a food, or its base amount if never logged.
   function lastUsed(entries, food) {
@@ -273,7 +469,7 @@
       if (e.deleted_at || e.food_id !== food.id) return;
       if (!best || e.log_date > best.log_date || (e.log_date === best.log_date && byCreated(e, best) > 0)) best = e;
     });
-    if (best && unitFactor(food, best.unit) !== null) return { qty: best.qty, unit: best.unit };
+    if (best && unitFactor(food, best.unit) !== null) return { qty: best.qty, unit: currentUnit(food, best.unit) };
     return { qty: food.base_qty, unit: food.base_unit };
   }
 
@@ -328,12 +524,15 @@
   }
 
   // An entry with a new amount, scaled from the entry's own values (not the food's current ones,
-  // so editing an imported entry keeps its numbers consistent). Changing the unit needs the food's
-  // factors; without the food, only the quantity can change.
+  // so editing an imported entry keeps its numbers consistent). Keeping the unit scales by the
+  // amount alone, so an old entry can always be edited; changing the unit needs the food's factors.
   function rescaleEntry(entry, food, qty, unit) {
     unit = unit || entry.unit;
-    var fOld = food ? unitFactor(food, entry.unit) : 1, fNew = food ? unitFactor(food, unit) : (unit === entry.unit ? 1 : null);
-    if (fOld === null || fNew === null || !(qty > 0)) return null;
+    var fOld = 1, fNew = 1;
+    if (unit !== entry.unit) {
+      fOld = food ? unitFactor(food, entry.unit) : null; fNew = food ? unitFactor(food, unit) : null;
+    }
+    if (fOld === null || fNew === null || !(qty > 0) || !(entry.qty > 0)) return null;
     var m = (qty * fNew) / (entry.qty * fOld);
     var nutrients = {};
     NUTRIENT_KEYS.forEach(function (k) { var v = entry.nutrients && entry.nutrients[k]; nutrients[k] = isNum(v) ? v * m : null; });
@@ -358,11 +557,14 @@
     return b;
   }
 
-  // Each item with its food and scaled nutrition (null when the food or unit is missing).
+  // Each item with its food, scaled nutrition, and `problem`: why it can't be logged, or null.
+  // 'missing' (food gone or deleted), 'unit' (the food has no such unit), 'amount' (not above 0).
   function basketLines(basket, foodsById) {
     return basket.items.map(function (it) {
-      var food = foodsById[it.food_id];
-      return { item: it, food: food || null, scaled: food ? scaleFood(food, it.qty, it.unit) : null };
+      var food = foodsById[it.food_id] || null;
+      var ok = food && !food.deleted_at, scaled = ok ? scaleFood(food, it.qty, it.unit) : null;
+      var problem = !ok ? 'missing' : !scaled ? 'unit' : !(it.qty > 0) ? 'amount' : null;
+      return { item: it, food: food, scaled: ok ? scaled : null, problem: problem };
     });
   }
 
@@ -460,8 +662,8 @@
   }
   // CSV of live entries, oldest first, in meal order; blank cells for missing nutrients.
   function entriesCSV(entries, foods) {
-    var brand = {};
-    foods.forEach(function (f) { brand[f.id] = f.brand; });
+    var brand = {}, by = {};
+    foods.forEach(function (f) { brand[f.id] = f.brand; by[f.id] = f; });
     var head = ['Date', 'Meal', 'Food', 'Brand', 'Amount', 'Unit', 'Calories'].concat(NUTRIENTS.map(function (n) { return n.label + ' (' + n.unit + ')'; }));
     var rows = live(entries).sort(function (a, b) {
       if (a.log_date !== b.log_date) return a.log_date < b.log_date ? -1 : 1;
@@ -470,7 +672,7 @@
       return byCreated(a, b);
     }).map(function (e) {
       var n = e.nutrients || {};
-      return [e.log_date, SLOT_LABELS[e.slot], e.food_name, brand[e.food_id], e.qty, e.unit, round2(e.calories)]
+      return [e.log_date, SLOT_LABELS[e.slot], entryName(e, by), brand[e.food_id], e.qty, currentUnit(by[e.food_id], e.unit), round2(e.calories)]
         .concat(NUTRIENT_KEYS.map(function (k) { return isNum(n[k]) ? round2(n[k]) : null; }));
     });
     return [head].concat(rows).map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n';
@@ -699,27 +901,37 @@
     var t = recipeTotals(r, foodsById);
     return Object.assign({}, food, {
       base_qty: 1, base_unit: 'serving', calories: t.calories, nutrients: t.nutrients,
-      units: [{ unit: WHOLE_RECIPE, factor: r.servings }], recipe: r
+      // Units kept from the food (a unit it had before it became a recipe, hidden renamed units).
+      units: [{ unit: WHOLE_RECIPE, factor: r.servings }].concat((food.units || []).filter(function (u) { return u && u.unit !== WHOLE_RECIPE; })),
+      recipe: r
     });
   }
 
   // Recipes that use `foodId`, recalculated from `foods` (which already holds the changed food).
-  // Only the ones whose numbers changed are returned.
+  // { rows, stuck }: rows are the recipes whose numbers changed. A recipe with an ingredient that
+  // can't be worked out (unknown unit, missing food) is never saved with a lower total: it is left
+  // alone and listed in `stuck` as { recipe, food, unit } for each such ingredient.
   function refreshRecipes(foods, foodId) {
-    var byId = {};
+    var byId = {}, rows = [], stuck = [];
     foods.forEach(function (f) { byId[f.id] = f; });
-    return live(foods).filter(function (f) {
-      return f.recipe && (f.recipe.items || []).some(function (it) { return it.food_id === foodId; });
-    }).map(function (f) {
+    live(foods).forEach(function (f) {
+      if (!f.recipe || !(f.recipe.items || []).some(function (it) { return it.food_id === foodId; })) return;
+      var t = recipeTotals(f.recipe, byId);
+      if (!t.ok) {
+        t.lines.forEach(function (l) { if (!l.scaled) stuck.push({ recipe: f, food: l.food, unit: l.item.unit }); });
+        return;
+      }
       var g = recipeFood(f, f.recipe, byId);
-      return JSON.stringify([g.calories, g.nutrients]) === JSON.stringify([f.calories, cleanNutrients(f.nutrients)]) ? null : g;
-    }).filter(Boolean);
+      if (JSON.stringify([g.calories, g.nutrients]) !== JSON.stringify([f.calories, cleanNutrients(f.nutrients)])) rows.push(g);
+    });
+    return { rows: rows, stuck: stuck };
   }
 
   var api = {
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
-    unitFactor: unitFactor, scaleFood: scaleFood, sumNutrition: sumNutrition,
+    unitFactor: unitFactor, scaleFood: scaleFood, currentUnit: currentUnit, displayUnit: currentUnit, calPerUnit: calPerUnit, sameCal: sameCal,
+    normalizeUnits: normalizeUnits, unitUses: unitUses, planUnits: planUnits, answerUnit: answerUnit, unitRepairs: unitRepairs, entryName: entryName, sumNutrition: sumNutrition,
     localDateISO: localDateISO, parseISODate: parseISODate, addDays: addDays, dayLabel: dayLabel, dayParts: dayParts,
     fmtCal: fmtCal, fmtQty: fmtQty,
     COLUMNS: COLUMNS, TABLES: TABLES, toServerRow: toServerRow, makeFood: makeFood, makeEntry: makeEntry,

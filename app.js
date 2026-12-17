@@ -27,8 +27,19 @@
   function slotOptions(sel) {
     return L.SLOTS.map(function (s) { return '<option value="' + s + '"' + (s === sel ? ' selected' : '') + '>' + L.SLOT_LABELS[s] + '</option>'; }).join('');
   }
+  // Options for a food's unit picker. A renamed (hidden) unit shows as its new name; a unit the
+  // food doesn't have at all stays selected as its own option, so the picker always matches the item.
   function unitOptions(food, sel) {
-    return L.unitsOf(food).map(function (u) { return '<option' + (u === sel ? ' selected' : '') + '>' + esc(u) + '</option>'; }).join('');
+    var list = L.unitsOf(food), cur = L.currentUnit(food, sel), known = list.indexOf(cur) !== -1;
+    return (known ? '' : '<option value="' + esc(sel) + '" selected>' + esc(sel) + '</option>') + list.map(function (u) {
+      return '<option value="' + esc(u) + '"' + (known && u === cur ? ' selected' : '') + '>' + esc(u) + '</option>';
+    }).join('');
+  }
+  // The unit cell of a basket-style row: a picker when there is a choice (or the unit is unknown).
+  function unitPick(food, unit, attr) {
+    var shown = food ? L.currentUnit(food, unit) : unit;
+    if (!food || (L.unitsOf(food).length < 2 && L.unitFactor(food, unit) !== null)) return esc(shown);
+    return '<label class="pick"><span>' + esc(shown) + '</span><select ' + attr + ' aria-label="Unit">' + unitOptions(food, unit) + '</select></label>';
   }
 
   function esc(s) {
@@ -62,6 +73,7 @@
     var byId = {};
     rows.forEach(function (r) { byId[r.id] = r; });
     state[table] = state[table].filter(function (r) { return !byId[r.id]; }).concat(rows);
+    if (table === 'foods') setBasket(basket); // basket items move to a renamed unit's new name
     return store.putLocal(table, rows).then(function () { Sync.noteLocalChange(); });
   }
   function foodById(id) { return state.foods.filter(function (f) { return f.id === id; })[0]; }
@@ -85,8 +97,15 @@
   }
 
   /* ---------- basket (kept in IndexedDB meta on this device; never synced) ---------- */
+  // Items whose unit was renamed switch to the new name (same amount).
   function setBasket(b) {
-    basket = b;
+    var by = foodsById(), changed = false;
+    var items = b.items.map(function (it) {
+      var f = by[it.food_id], u = f ? L.currentUnit(f, it.unit) : it.unit;
+      if (u === it.unit) return it;
+      changed = true; return Object.assign({}, it, { unit: u });
+    });
+    basket = changed ? Object.assign({}, b, { items: items }) : b;
     store.setMeta('basket', basket).catch(function () { /* keeps working in memory */ });
     var n = basket.items.length, badge = $('basket-count');
     badge.textContent = n; badge.classList.toggle('show', n > 0);
@@ -99,6 +118,7 @@
   function copyToBasket(rows) {
     setBasket(L.basketAdd(basket, itemsFromEntries(rows), { kind: 'copy', slot: rows[0].slot, today: L.localDateISO(), nowSlot: L.slotNow() }));
     openBasket();
+    askBasketUnits();
   }
 
   /* ---------- swipe rows ----------
@@ -204,13 +224,12 @@
       var f = by[el.dataset.thumb]; setThumb(el, f && f.thumb);
     });
   }
-  function entrySub(e) {
-    var f = foodById(e.food_id);
-    return [f && f.brand, L.fmtQty(e.qty) + ' ' + e.unit].filter(Boolean).join(' · ');
+  function entrySub(e, f) {
+    return [f && f.brand, L.fmtQty(e.qty) + ' ' + (f ? L.currentUnit(f, e.unit) : e.unit)].filter(Boolean).join(' · ');
   }
   function renderDay() {
     var today = L.localDateISO(), parts = L.dayParts(view.date, today);
-    var groups = L.entriesForDay(state.entries, view.date);
+    var groups = L.entriesForDay(state.entries, view.date), by = foodsById();
     var h = '<div class="daterow">' +
       '<button class="arrow" data-action="day-prev" aria-label="Previous day">' + ICON.left + '</button>' +
       '<div class="date">' + esc(parts.main) + '<small>' + esc(parts.sub) + '</small>' +
@@ -229,7 +248,7 @@
       rows.forEach(function (e) {
         h += '<div class="item">' + swipeRow(actBtn('act-delete', 'Delete', 'entry-delete', 'data-id="' + esc(e.id) + '"') +
           actBtn('act-copy', 'Copy', 'entry-copy', 'data-id="' + esc(e.id) + '"'),
-          itemRow(e.food_name, entrySub(e), L.fmtCal(e.calories), e.food_id), '', 'data-action="entry-open" data-id="' + esc(e.id) + '"') + '</div>';
+          itemRow(L.entryName(e, by), entrySub(e, by[e.food_id]), L.fmtCal(e.calories), e.food_id), '', 'data-action="entry-open" data-id="' + esc(e.id) + '"') + '</div>';
       });
     });
     openSwipe = null;
@@ -328,7 +347,7 @@
     if (ignorePop) { ignorePop = false; return; }
     if (sheetInHistory) { sheetInHistory = false; clearSheet(); }
   });
-  function clearSheet() { $('sheet-root').innerHTML = ''; sheetKind = null; foodDraft = null; recipeDraft = null; comboSave = null; comboDraft = null; pendingImport = null; openSwipe = null; document.body.classList.remove('sheet-open'); }
+  function clearSheet() { closeAsk(); $('sheet-root').innerHTML = ''; sheetKind = null; foodDraft = null; recipeDraft = null; comboSave = null; comboDraft = null; pendingImport = null; openSwipe = null; document.body.classList.remove('sheet-open'); }
 
   function nutritionPanel(items) {
     return '<div class="nut-list">' + L.nutrientRows(L.sumNutrition(items)).map(function (r) {
@@ -354,15 +373,17 @@
 
   /* entry detail: full nutrition for the amount eaten; edit amount, slot or date */
   var editing = null;
-  function openEntry(id) {
+  function openEntry(id, noAsk) {
     var e = entryById(id); if (!e) return;
     var food = foodById(e.food_id);
     editing = { entry: e, food: food, draft: e };
-    var multi = food && L.unitsOf(food).length > 1;
-    showSheet('entry', '<h2>' + esc(e.food_name) + '</h2>' +
+    var unknown = food && !food.deleted_at && L.unitFactor(food, e.unit) === null;
+    var multi = food && (L.unitsOf(food).length > 1 || unknown);
+    showSheet('entry', '<h2>' + esc(L.entryName(e, foodsById())) + '</h2>' +
       '<div class="field-row">' +
       '<div class="field"><label for="en-qty">Amount</label><input type="number" id="en-qty" step="any" min="0" inputmode="decimal" value="' + L.fmtQty(e.qty) + '"></div>' +
-      '<div class="field"><label for="en-unit">Unit</label>' + (multi ? '<select id="en-unit">' + unitOptions(food, e.unit) + '</select>' : '<input type="text" id="en-unit" value="' + esc(e.unit) + '" disabled>') + '</div></div>' +
+      '<div class="field"><label for="en-unit">Unit</label>' + (multi ? '<select id="en-unit">' + unitOptions(food, e.unit) + '</select>' : '<input type="text" id="en-unit" value="' + esc(food ? L.currentUnit(food, e.unit) : e.unit) + '" disabled>') + '</div></div>' +
+      (unknown ? '<div class="unit-note"><span>' + esc(food.name) + ' no longer has the unit ' + esc(e.unit) + '. You can still change the amount.</span><button class="link" data-action="unit-fix" data-food="' + esc(food.id) + '" data-then="entry" data-id="' + esc(e.id) + '">Fix</button></div>' : '') +
       '<div class="field-row">' +
       '<div class="field"><label for="en-slot">Meal</label><select id="en-slot">' + slotOptions(e.slot) + '</select></div>' +
       '<div class="field"><label for="en-date">Date</label><input type="date" id="en-date" value="' + e.log_date + '"></div></div>' +
@@ -370,17 +391,21 @@
       '<div class="form-actions"><button class="btn-plain danger" data-action="entry-delete" data-id="' + esc(e.id) + '">Delete</button><span class="spacer"></span>' +
       '<button class="btn-plain" data-action="entry-copy" data-id="' + esc(e.id) + '">Copy</button>' +
       '<button class="btn-primary" data-action="entry-save">Save</button></div>');
+    if (unknown && !noAsk) askFoodUnits(food.id, function () { openEntry(id, true); });
   }
   function updateEntryDraft() {
     if (!editing) return;
-    var qty = parseFloat($('en-qty').value), unit = $('en-unit').value;
-    var d = L.rescaleEntry(editing.entry, editing.food, qty, unit);
+    var qty = parseFloat($('en-qty').value), unit = $('en-unit').value, e = editing.entry;
+    // The entry's own unit shows under its newest name; picking that keeps the unit as it is.
+    if (editing.food && unit === L.currentUnit(editing.food, e.unit)) unit = e.unit;
+    var d = L.rescaleEntry(e, editing.food, qty, unit);
     editing.draft = d;
-    $('en-nut').innerHTML = d ? bigCal(d.calories) + nutritionPanel([d]) : '<p class="menu-line err">Enter an amount above 0.</p>';
+    $('en-nut').innerHTML = d ? bigCal(d.calories) + nutritionPanel([d])
+      : '<p class="menu-line err">' + (qty > 0 ? 'Fix the unit first: ' + esc(e.unit) + ' can’t be changed to ' + esc(unit) + '.' : 'Enter an amount above 0.') + '</p>';
   }
   function saveEntry() {
     var d = editing && editing.draft;
-    if (!d) { toast('Enter an amount above 0'); return; }
+    if (!d) { toast(parseFloat($('en-qty').value) > 0 ? 'Fix the unit first' : 'Enter an amount above 0'); return; }
     var row = Object.assign({}, d, { slot: $('en-slot').value, log_date: $('en-date').value || d.log_date });
     var before = Object.assign({}, editing.entry);
     save('entries', [row]).then(function () {
@@ -455,6 +480,7 @@
       '<div id="bk-list"></div>' +
       '<button class="total-band" data-action="basket-nutrition" id="bk-total"></button>' +
       '<div class="macros" id="bk-macros"></div>' +
+      '<p class="bk-why" id="bk-why" role="status" hidden></p>' +
       '<button class="btn-primary btn-big" data-action="basket-log" id="bk-log"></button>' +
       '<div class="bk-links"><button class="link danger" data-action="basket-clear">Clear basket</button>' +
       '<button class="link" data-action="combo-save-basket">Save as combo</button></div></div>';
@@ -470,17 +496,29 @@
     var lines = L.basketLines(basket, foodsById());
     $('bk-list').innerHTML = lines.map(function (l) {
       var it = l.item, f = l.food, k = esc(it.key);
-      var unit = f && L.unitsOf(f).length > 1
-        ? '<label class="pick"><span>' + esc(it.unit) + '</span><select data-bk-unit="' + k + '" aria-label="Unit">' + unitOptions(f, it.unit) + '</select></label>'
-        : esc(it.unit);
-      var content = '<div class="bgrid">' + thumbHTML(it.food_id) + '<input type="number" step="any" min="0" inputmode="decimal" data-bk-qty="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
-        '<div class="u">' + unit + '</div>' +
+      var note = l.problem === 'missing'
+        ? '<div class="bk-note"><span>' + esc(f ? f.name + ' was deleted from your foods' : 'This food is no longer in your foods') + '</span>' +
+          '<button class="link" data-action="basket-remove" data-key="' + k + '">Remove</button></div>'
+        : l.problem === 'unit'
+        ? '<div class="bk-note"><span>Choose a unit for ' + esc(f.name) + '</span>' +
+          '<button class="link" data-action="unit-fix" data-food="' + esc(f.id) + '" data-then="basket">Fix</button></div>' : '';
+      var content = '<div class="bgrid' + (note ? ' needs' : '') + '">' + thumbHTML(it.food_id) + '<input type="number" step="any" min="0" inputmode="decimal" data-bk-qty="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
+        '<div class="u">' + (l.problem === 'missing' ? esc(it.unit) : unitPick(f, it.unit, 'data-bk-unit="' + k + '"')) + '</div>' +
         '<div class="k" data-bk-cal="' + k + '">' + (l.scaled ? L.fmtCal(l.scaled.calories) : '–') + '</div>' +
-        '<div class="n">' + esc(f ? f.name : 'Missing food') + '</div></div>';
+        '<div class="n">' + esc(f ? f.name : 'Missing food') + '</div>' + note + '</div>';
       return swipeRow(actBtn('act-delete', 'Remove', 'basket-remove', 'data-key="' + k + '"'), content, 'basket-row');
     }).join('');
     fillThumbs($('bk-list'));
     updateBasketTotals();
+  }
+  // Why Log is disabled, for the line above it ('' when it can log).
+  function basketWhy(lines) {
+    var bad = lines.filter(function (l) { return l.problem; });
+    if (!bad.length) return '';
+    var l = bad[0], name = l.food ? l.food.name : 'a missing food';
+    var why = l.problem === 'missing' ? 'Remove ' + name + ', which is no longer in your foods'
+      : l.problem === 'unit' ? 'Choose a unit for ' + name : 'Enter an amount for ' + name;
+    return 'To log: ' + why + (bad.length > 1 ? ' (and ' + plural(bad.length - 1, 'more item') + ')' : '') + '.';
   }
   function macro(sum, key, label) {
     var t = sum.nutrients[key];
@@ -493,12 +531,13 @@
       if (c) c.textContent = l.scaled ? L.fmtCal(l.scaled.calories) : '–';
     });
     var sum = L.sumNutrition(lines.filter(function (l) { return l.scaled; }).map(function (l) { return l.scaled; }));
-    var ok = lines.every(function (l) { return l.scaled && l.item.qty > 0; });
+    var why = basketWhy(lines);
     $('bk-total').innerHTML = 'Total<span class="k">' + L.fmtCal(sum.calories) + ' cal</span>';
     $('bk-macros').innerHTML = macro(sum, 'protein_g', 'protein') + macro(sum, 'carbs_g', 'carbs') + macro(sum, 'fat_g', 'fat');
     var btn = $('bk-log');
     btn.textContent = 'Log ' + plural(lines.length, 'food');
-    btn.disabled = !ok;
+    btn.disabled = !!why;
+    $('bk-why').textContent = why; $('bk-why').hidden = !why;
   }
   function editBasketItem(key, patch) {
     setBasket(Object.assign({}, basket, { items: basket.items.map(function (it) { return it.key === key ? Object.assign({}, it, patch) : it; }) }));
@@ -731,13 +770,14 @@
       (food ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button>' : '') +
       '<span></span><button type="submit" form="food-form" class="btn-primary">Save</button></div>';
     showSheet('food', h, 'full');
-    renderUnitRows(f.units || []);
+    // Only visible units are rows; hidden (renamed) units stay on the food when it is saved.
+    renderUnitRows((f.units || []).filter(function (u) { return !u.renamed_to; }).map(function (u) { return { unit: u.unit, factor: u.factor, orig: u.unit }; }));
     renderPhotoRow();
   }
   function renderUnitRows(units) {
     var base = $('ff-unit').value.trim();
     $('ff-units').innerHTML = units.map(function (u) {
-      return '<div class="ff-unit-row"><span>1</span><input type="text" class="u-name" aria-label="Unit" value="' + esc(u.unit) + '">' +
+      return '<div class="ff-unit-row" data-orig="' + esc(u.orig || '') + '"><span>1</span><input type="text" class="u-name" aria-label="Unit" value="' + esc(u.unit) + '">' +
         '<span>=</span><input type="number" class="u-factor" aria-label="Amount in the main unit" step="any" min="0" inputmode="decimal" value="' + esc(numVal(u.factor)) + '">' +
         '<span class="u-base">' + esc(base) + '</span>' +
         '<button type="button" class="ibtn" data-action="ff-remove-unit" aria-label="Remove unit">' + ICON.close + '</button></div>';
@@ -745,7 +785,7 @@
   }
   function readUnitRows() {
     return Array.prototype.map.call(document.querySelectorAll('#ff-units .ff-unit-row'), function (r) {
-      return { unit: r.querySelector('.u-name').value.trim(), factor: r.querySelector('.u-factor').value.trim() };
+      return { unit: r.querySelector('.u-name').value.trim(), factor: r.querySelector('.u-factor').value.trim(), orig: r.dataset.orig || '' };
     });
   }
   function setNotice(html) { $('ff-notice').innerHTML = html; }
@@ -776,7 +816,8 @@
     setNotice((notes.length ? '<div class="ff-note">' + notes.map(function (n) { return '<p>' + esc(n) + '</p>'; }).join('') + '</div>' : '') +
       (existing ? dupNotice(existing) : ''));
   }
-  function submitFoodForm() {
+  // answers: what the unit questions were answered with so far (Logic.planUnits).
+  function submitFoodForm(answers) {
     var name = $('ff-name').value.trim(), unit = $('ff-unit').value.trim(), brand = $('ff-brand').value.trim() || null;
     var qty = parseFloat($('ff-qty').value), cal = parseFloat($('ff-cal').value);
     if (!name || !unit || !(qty > 0) || !(cal >= 0)) { toast('Fill in name, amount, unit and calories'); return; }
@@ -793,7 +834,7 @@
       var fct = parseFloat(u.factor);
       if (!u.unit || !(fct > 0)) bad = bad || 'Each other unit needs a name and an amount';
       else if (u.unit === unit || seen[u.unit]) bad = bad || u.unit + ' is listed twice';
-      else { seen[u.unit] = true; units.push({ unit: u.unit, factor: fct }); }
+      else { seen[u.unit] = true; units.push({ unit: u.unit, factor: fct, orig: u.orig }); }
     });
     if (bad) { toast(bad); return; }
     var existing = foodDraft.id ? foodById(foodDraft.id) : null;
@@ -803,13 +844,35 @@
     }
     var fields = { name: name, brand: brand, base_qty: qty, base_unit: unit, calories: cal, nutrients: L.cleanNutrients(nutrients), units: units };
     if (foodDraft.thumbChanged) fields.thumb = foodDraft.thumb; // otherwise an existing food keeps its photo
-    var row = existing ? Object.assign({}, existing, fields, { source: foodDraft.source || existing.source })
-      : L.makeFood(uuid(), Object.assign(fields, { source: foodDraft.source }));
-    var more = L.refreshRecipes(state.foods.filter(function (x) { return x.id !== row.id; }).concat([row]), row.id);
-    save('foods', [row].concat(more)).then(function () {
+    var row;
+    if (existing) {
+      // Units the food loses keep working for past entries, combos, recipes and the basket.
+      var plan = L.planUnits(existing, fields, { uses: L.unitUses(existing.id, usesData()), answers: answers || {} });
+      if (plan.ask) {
+        askUnit(plan.ask, existing, function (ans) { var a = Object.assign({}, answers); a[plan.ask.from] = ans; submitFoodForm(a); });
+        return;
+      }
+      row = Object.assign(plan.food, { source: foodDraft.source || existing.source });
+    } else {
+      fields.units = units.map(function (u) { return { unit: u.unit, factor: u.factor }; });
+      row = L.makeFood(uuid(), Object.assign(fields, { source: foodDraft.source }));
+    }
+    var rr = L.refreshRecipes(state.foods.filter(function (x) { return x.id !== row.id; }).concat([row]), row.id);
+    save('foods', [row].concat(rr.rows)).then(function () {
       closeSheet(); renderFoods();
-      toast((existing ? 'Saved ' : 'Added ') + name + (more.length ? ' and updated ' + plural(more.length, 'recipe') : ''));
+      toast((existing ? 'Saved ' : 'Added ') + name + (rr.rows.length ? ' and updated ' + plural(rr.rows.length, 'recipe') : '') + stuckText(rr.stuck));
     });
+  }
+  // " · Porridge not updated: check the unit of Oats (cup)" for recipes refreshRecipes left alone.
+  function stuckText(stuck) {
+    if (!stuck.length) return '';
+    var seen = {}, parts = [];
+    stuck.forEach(function (x) {
+      var k = x.recipe.id + '|' + (x.food ? x.food.id : '') + '|' + x.unit;
+      if (seen[k]) return; seen[k] = true;
+      parts.push(x.recipe.name + ' not updated: ' + (x.food ? 'check the unit of ' + x.food.name + ' (' + x.unit + ')' : 'an ingredient is missing'));
+    });
+    return '. ' + parts.join('; ');
   }
   function pasteFromClipboard() {
     if (!navigator.clipboard || !navigator.clipboard.readText) { $('ff-paste').focus(); toast('Long-press the box to paste'); return; }
@@ -938,7 +1001,8 @@
   }
   function usableItems(items) {
     var by = foodsById();
-    var ok = items.filter(function (it) { var f = by[it.food_id]; return f && !f.deleted_at && L.unitFactor(f, it.unit) !== null; });
+    // An item whose unit is unknown still goes in: its basket row says how to fix it.
+    var ok = items.filter(function (it) { var f = by[it.food_id]; return f && !f.deleted_at; });
     if (ok.length < items.length) toast(plural(items.length - ok.length, 'food') + ' in it no longer exist' + (items.length - ok.length === 1 ? 's' : ''));
     return ok;
   }
@@ -948,14 +1012,15 @@
   /* Editable amounts for the save sheet and the combo sheet: comboDraft = { id, items: [{ key, food_id, qty, unit }], dirty }.
      Rows look like the basket's (amount box, unit picker, calories). */
   var comboDraft = null;
-  function draftItems(items) { return items.map(function (it) { return { key: uuid(), food_id: it.food_id, qty: it.qty, unit: it.unit }; }); }
+  function draftItems(items) {
+    var by = foodsById();
+    return items.map(function (it) { var f = by[it.food_id]; return { key: uuid(), food_id: it.food_id, qty: it.qty, unit: f ? L.currentUnit(f, it.unit) : it.unit }; });
+  }
   function comboRowsHTML(items) {
     var by = foodsById();
     return '<div class="combo-rows">' + items.map(function (it) {
       var f = by[it.food_id], k = esc(it.key);
-      var unit = f && L.unitsOf(f).length > 1
-        ? '<label class="pick"><span>' + esc(it.unit) + '</span><select data-cu="' + k + '" aria-label="Unit">' + unitOptions(f, it.unit) + '</select></label>'
-        : esc(it.unit);
+      var unit = unitPick(f, it.unit, 'data-cu="' + k + '"');
       return '<div class="bgrid">' + thumbHTML(it.food_id) + '<input type="number" step="any" min="0" inputmode="decimal" data-cq="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
         '<div class="u">' + unit + '</div><div class="k" data-ck="' + k + '"></div><div class="n">' + esc(f ? f.name : 'Missing food') + '</div></div>';
     }).join('') + '</div>';
@@ -1084,7 +1149,7 @@
     recipeDraft = {
       id: food ? food.id : '', convert: !!convert, name: food ? food.name : '',
       servings: food && food.recipe ? food.recipe.servings : '', thumb: food ? L.safeThumb(food.thumb) : null, thumbChanged: false,
-      items: food && food.recipe ? food.recipe.items.map(function (it) { return { key: uuid(), food_id: it.food_id, qty: it.qty, unit: it.unit }; }) : []
+      items: food && food.recipe ? draftItems(food.recipe.items) : []
     };
     renderRecipePage();
   }
@@ -1098,9 +1163,7 @@
       '<label class="servings" for="rf-servings"><span>Makes</span><input type="number" id="rf-servings" step="any" min="0" inputmode="decimal" value="' + esc(d.servings === '' ? '' : L.fmtQty(d.servings)) + '"><span>servings</span></label></div>' +
       '<div class="band-label">Ingredients</div><div id="rf-list">' + (d.items.length ? d.items.map(function (it) {
         var f = by[it.food_id], k = esc(it.key);
-        var unit = f && L.unitsOf(f).length > 1
-          ? '<label class="pick"><span>' + esc(it.unit) + '</span><select data-rf-unit="' + k + '" aria-label="Unit">' + unitOptions(f, it.unit) + '</select></label>'
-          : esc(it.unit);
+        var unit = unitPick(f, it.unit, 'data-rf-unit="' + k + '"');
         var content = '<div class="bgrid">' + thumbHTML(it.food_id) + '<input type="number" step="any" min="0" inputmode="decimal" data-rf-qty="' + k + '" value="' + L.fmtQty(it.qty) + '" aria-label="Amount">' +
           '<div class="u">' + unit + '</div><div class="k" data-rf-cal="' + k + '"></div>' +
           '<div class="n">' + esc(f ? f.name : 'Missing food') + '</div></div>';
@@ -1146,7 +1209,7 @@
     renderRecipePage();
     var body = $('recipe-form'); if (body) body.scrollTop = $('rf-list').offsetTop + $('rf-list').offsetHeight - 200;
   }
-  function submitRecipe() {
+  function submitRecipe(answers) {
     readRecipeHead();
     var d = recipeDraft, name = d.name.trim();
     if (!name) { toast('Give the recipe a name'); return; }
@@ -1159,11 +1222,113 @@
     var same = L.sameFood(state.foods, name, existing ? existing.brand : null, d.id);
     if (same) { toast('You already have a food called ' + same.name); return; }
     var base = existing || L.makeFood(uuid(), { name: name, base_qty: 1, base_unit: 'serving', calories: 0, source: 'manual' });
-    var row = L.recipeFood(Object.assign({}, base, { name: name }, d.thumbChanged ? { thumb: d.thumb } : {}), { servings: d.servings, items: d.items }, by);
+    var turning = existing && !existing.recipe; // Turn into a recipe: its old units are replaced
+    var row = L.recipeFood(Object.assign({}, base, { name: name }, d.thumbChanged ? { thumb: d.thumb } : {}, turning ? { units: [] } : {}), { servings: d.servings, items: d.items }, by);
+    if (turning) {
+      var plan = L.planUnits(existing, row, { uses: L.unitUses(existing.id, usesData()), answers: answers || {} });
+      if (plan.ask) {
+        askUnit(plan.ask, existing, function (ans) { var a = Object.assign({}, answers); a[plan.ask.from] = ans; submitRecipe(a); });
+        return;
+      }
+      row = plan.food;
+    }
     save('foods', [row]).then(function () {
       closeSheet(); renderFoods();
       toast((existing ? 'Saved ' : 'Added ') + name + ' · ' + L.fmtCal(row.calories) + ' cal per serving');
     });
+  }
+
+  /* ---------- unit questions (rules in misc/data-and-sync.md) ----------
+     When a food loses a unit that entries, combos, recipes or the basket still use, and calories per
+     unit don't match its replacement, one question at a time is shown over the page: is it the same
+     unit with a new name, or a different unit (1 old = n new)? Logic.planUnits / unitRepairs decide
+     when to ask; Cancel leaves everything as it was. */
+  var asking = null; // { q, onAnswer, onCancel }
+  function usesData() { return { entries: state.entries, combos: state.combos, foods: state.foods, basket: basket }; }
+  function usesPhrase(u, unit) {
+    var parts = [];
+    if (u.entries) parts.push(u.entries === 1 ? 'a past entry' : 'past entries');
+    if (u.combos) parts.push(u.combos === 1 ? 'a combo' : 'combos');
+    if (u.recipes) parts.push(u.recipes === 1 ? 'a recipe' : 'recipes');
+    if (u.basket) parts.push('your basket');
+    var t = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0] || 'something';
+    var one = parts.length === 1 && (/^a /.test(t) || t === 'your basket');
+    return t.charAt(0).toUpperCase() + t.slice(1) + ' still ' + (one ? 'uses ' : 'use ') + unit + '.';
+  }
+  function askUnit(q, food, onAnswer, onCancel) {
+    closeAsk();
+    asking = { q: q, onAnswer: onAnswer, onCancel: onCancel || null };
+    var from = '<b>' + esc(q.from) + '</b>', to = '<b>' + esc(q.to) + '</b>';
+    var head = q.kind === 'removed' ? 'You removed ' + from + '.'
+      : q.kind === 'repair' ? '<b>' + esc(food ? food.name : 'This food') + '</b> no longer has the unit ' + from + '.'
+      : 'You changed ' + from + ' to ' + to + '.';
+    var same = q.kind === 'removed' ? 'Same as ' + to : q.kind === 'repair' ? 'Same unit, now called ' + to : 'Same unit, new name';
+    var el = document.createElement('div');
+    el.className = 'ask-layer'; el.id = 'ask-layer'; el.dataset.action = 'ask-cancel';
+    el.innerHTML = '<div class="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title">' +
+      '<p id="ask-title">' + head + ' ' + esc(usesPhrase(q.uses, q.from)) + '</p>' +
+      '<label class="ask-opt"><input type="radio" name="ask-choice" value="same"><span>' + same + '</span></label>' +
+      '<label class="ask-opt"><input type="radio" name="ask-choice" value="diff" id="ask-diff"><span>' + (q.kind === 'removed' ? 'Keep it' : 'Different unit') + ': 1 ' + esc(q.from) + ' =</span>' +
+      '<input type="number" id="ask-x" step="any" min="0" inputmode="decimal" aria-label="How many ' + esc(q.to) + ' in 1 ' + esc(q.from) + '" value="' + (q.suggest === null ? '' : L.fmtQty(q.suggest)) + '">' +
+      '<span>' + esc(q.to) + '</span></label>' +
+      '<p class="ask-err" id="ask-err" role="alert"></p>' +
+      '<div class="form-actions"><button type="button" class="btn-plain" data-action="ask-cancel">Cancel</button><span class="spacer"></span>' +
+      '<button type="button" class="btn-primary" data-action="ask-ok">Save</button></div></div>';
+    document.body.appendChild(el);
+  }
+  function closeAsk() { var el = $('ask-layer'); if (el) el.remove(); asking = null; }
+  function cancelAsk() { var a = asking; closeAsk(); if (a && a.onCancel) a.onCancel(); }
+  function answerAsk() {
+    if (!asking) return;
+    var pick = document.querySelector('input[name="ask-choice"]:checked'), x = parseFloat($('ask-x').value);
+    if (!pick) { $('ask-err').textContent = 'Choose one'; return; }
+    if (pick.value === 'diff' && !(x > 0)) { $('ask-err').textContent = 'Enter how many ' + asking.q.to + ' are in 1 ' + asking.q.from; return; }
+    var a = asking; closeAsk();
+    a.onAnswer(pick.value === 'same' ? { same: true } : { factor: x });
+  }
+
+  // Units of one food that entries, combos, recipes or the basket use but the food no longer has
+  // (it was edited before hidden units existed). Matching ones are fixed without asking; the rest
+  // are asked one by one. then() runs when nothing is left to ask; onCancel when a question is cancelled.
+  function askFoodUnits(foodId, then, onCancel) {
+    var r = L.unitRepairs(usesData(), foodId), qs = r.ask;
+    (r.fixed.length ? saveUnitFixes(r.fixed) : Promise.resolve()).then(function () {
+      if (!qs.length) { if (then) then(); return; }
+      var q = qs[0];
+      askUnit(q, foodById(foodId), function (ans) {
+        saveUnitFixes([L.answerUnit(foodById(foodId), q, ans)]).then(function () { askFoodUnits(foodId, then, onCancel); });
+      }, onCancel);
+    });
+  }
+  // Save repaired foods, and recalculate recipes that use them (they may have been saved too low).
+  function saveUnitFixes(rows) {
+    var by = {}; rows.forEach(function (f) { by[f.id] = f; });
+    var foods = state.foods.map(function (f) { return by[f.id] || f; }), more = {};
+    rows.forEach(function (f) {
+      L.refreshRecipes(foods, f.id).rows.forEach(function (g) { if (!by[g.id]) more[g.id] = g; });
+    });
+    return save('foods', rows.concat(Object.keys(more).map(function (k) { return more[k]; })));
+  }
+  // After a copy: ask about the first basket item whose unit is unknown, then the next.
+  function askBasketUnits() {
+    var l = L.basketLines(basket, foodsById()).filter(function (x) { return x.problem === 'unit'; })[0];
+    if (!l) return;
+    askFoodUnits(l.food.id, function () { if (sheetKind === 'basket') { renderBasketList(); askBasketUnits(); } });
+  }
+  // Once after the first sync: fix what can be fixed, note what needs an answer (shown in the menu).
+  var repairReport = null;
+  function runUnitRepair() {
+    return loadAll().then(function () {
+      var r = L.unitRepairs(usesData()), seen = {};
+      repairReport = { fixed: r.fixed.map(function (f) { return f.name; }), ask: [] };
+      r.ask.forEach(function (q) { if (!seen[q.food.id]) { seen[q.food.id] = true; repairReport.ask.push(q.food.name); } });
+      if (window.console && (r.fixed.length || r.ask.length)) console.info('Food Log unit check', repairReport);
+      if (!r.fixed.length) return;
+      return saveUnitFixes(r.fixed).then(function () {
+        render(); if (sheetKind === 'basket') renderBasketList();
+        toast('Kept old units working for ' + repairReport.fixed.join(', '));
+      });
+    }).catch(function (e) { toast('Unit check failed: ' + (e && e.message)); });
   }
 
   /* ---------- export ---------- */
@@ -1226,7 +1391,10 @@
       '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button>' +
       '<button class="btn-plain btn-block" data-action="export-json">Export JSON backup</button>' +
       '<button class="btn-plain btn-block" data-action="export-csv">Export entries CSV</button>' +
-      '<button class="btn-plain btn-block" data-action="thumbs-pick">Import thumbnails</button></div>' +
+      '<button class="btn-plain btn-block" data-action="thumbs-pick">Import thumbnails</button>' +
+      (repairReport && (repairReport.fixed.length || repairReport.ask.length) ? '<p class="menu-line" style="margin:10px 0 0">' +
+        (repairReport.fixed.length ? 'Old units kept working for ' + esc(repairReport.fixed.join(', ')) + '. ' : '') +
+        (repairReport.ask.length ? 'Units to check (open in Foods): ' + esc(repairReport.ask.join(', ')) + '.' : '') + '</p>' : '') + '</div>' +
       '<p class="menu-line" id="app-version" style="margin:12px 0 0;font-size:11px">' + esc(appVersion) + '</p>';
     $('menu-panel').innerHTML = h;
   }
@@ -1271,7 +1439,7 @@
     }
     else if (a === 'entry-open') openEntry(el.dataset.id);
     else if (a === 'entry-copy') { var ec = entryById(el.dataset.id); if (ec) copyToBasket([ec]); }
-    else if (a === 'entry-delete') { var ed = entryById(el.dataset.id); if (ed) { if (sheetKind) closeSheet(); deleteEntries([ed], ed.food_name); } }
+    else if (a === 'entry-delete') { var ed = entryById(el.dataset.id); if (ed) { if (sheetKind) closeSheet(); deleteEntries([ed], L.entryName(ed, foodsById())); } }
     else if (a === 'entry-save') saveEntry();
     else if (a === 'add-open') openAdd(el.dataset.slot);
     else if (a === 'add-food') addFood(el.dataset.id);
@@ -1292,7 +1460,17 @@
     else if (a === 'food-new') openNewChoice();
     else if (a === 'new-food') openFoodForm(null);
     else if (a === 'new-recipe') openRecipe(null);
-    else if (a === 'food-open') { var fo = foodById(el.dataset.id); if (fo && fo.recipe) openRecipe(fo); else openFoodForm(fo); }
+    else if (a === 'food-open') {
+      var foId = el.dataset.id;
+      var openFo = function () { var fo = foodById(foId); if (fo && fo.recipe) openRecipe(fo); else openFoodForm(fo); };
+      askFoodUnits(foId, openFo, openFo); // a cancelled question still opens the food
+    }
+    else if (a === 'unit-fix') {
+      var then = el.dataset.then, eid = el.dataset.id;
+      askFoodUnits(el.dataset.food, function () { if (then === 'entry') openEntry(eid, true); else if (then === 'basket' && sheetKind === 'basket') renderBasketList(); });
+    }
+    else if (a === 'ask-ok') answerAsk();
+    else if (a === 'ask-cancel') { if (el === ev.target || el.tagName === 'BUTTON') cancelAsk(); }
     else if (a === 'ff-to-recipe') openRecipe(foodById(el.dataset.id), true);
     else if (a === 'foods-mode') { view.foodsMode = el.dataset.mode; renderFoods(); }
     else if (a === 'add-combo') { var ac = comboByIdNow(el.dataset.id), ai = ac ? usableItems(ac.items) : []; if (ai.length) addItems(ai, 'c:' + ac.id); }
@@ -1306,7 +1484,7 @@
     else if (a === 'combo-basket') {
       var cb = comboByIdNow(el.dataset.id), cd = cb && comboDraft && comboDraft.id === cb.id ? draftReady() : cb && cb.items;
       var ci = cd ? usableItems(cd) : [];
-      if (ci.length) { adding = null; addItems(ci); openBasket(); }
+      if (ci.length) { adding = null; addItems(ci); openBasket(); askBasketUnits(); }
     }
     else if (a === 'combo-save-amounts') saveComboAmounts();
     else if (a === 'combo-reset') openCombo(comboDraft.id);
@@ -1351,6 +1529,7 @@
     else if (t.id === 'ff-paste') applyPaste(t.value);
     else if (t.id === 'ff-unit') Array.prototype.forEach.call(document.querySelectorAll('#ff-units .u-base'), function (b) { b.textContent = t.value.trim(); });
     else if (t.id === 'add-search') { adding.query = t.value; renderAddList(); }
+    else if (t.id === 'ask-x') { var dr = $('ask-diff'); if (dr) dr.checked = true; }
     else if (t.id === 'en-qty') updateEntryDraft();
     else if (t.dataset && t.dataset.bkQty) editBasketItem(t.dataset.bkQty, { qty: parseFloat(t.value) || 0 });
     else if (t.dataset && t.dataset.cq && comboDraft) editComboDraft(t.dataset.cq, { qty: parseFloat(t.value) || 0 });
@@ -1379,7 +1558,7 @@
     else if ((t.id === 'trend-from' || t.id === 'trend-to') && t.value) { trend.custom[t.id === 'trend-from' ? 'from' : 'to'] = t.value; renderTrends(); }
     else if (t.id === 'bk-date' && t.value) { setBasket(Object.assign({}, basket, { date: t.value })); renderWhen(); }
     else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: t.value })); renderWhen(); }
-    else if (t.dataset && t.dataset.bkUnit) { t.previousElementSibling.textContent = t.value; editBasketItem(t.dataset.bkUnit, { unit: t.value }); }
+    else if (t.dataset && t.dataset.bkUnit) { editBasketItem(t.dataset.bkUnit, { unit: t.value }); renderBasketList(); }
     else if (t.dataset && t.dataset.cu && comboDraft) { t.previousElementSibling.textContent = t.value; editComboDraft(t.dataset.cu, { unit: t.value }); }
     else if (t.dataset && t.dataset.rfUnit && recipeDraft) {
       t.previousElementSibling.textContent = t.value;
@@ -1408,8 +1587,8 @@
     return Sync.init({
       onChange: renderMenu,
       onError: toast,
-      onPulled: function () { loadAll().then(function () { render(); if (sheetKind === 'basket') updateBasketTotals(); }); }
-    });
+      onPulled: function () { loadAll().then(function () { setBasket(basket); render(); if (sheetKind === 'basket') renderBasketList(); }); }
+    }).then(runUnitRepair, function (e) { runUnitRepair(); throw e; });
   }).catch(function (e) { toast('Could not open storage: ' + (e && e.message)); });
 
   // Anything that goes wrong shows up instead of failing silently.

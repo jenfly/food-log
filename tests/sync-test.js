@@ -195,6 +195,32 @@ test('photos sync: added offline, replaced and removed, and old rows without one
   assert.equal((await byId(b.store, 'foods')).f20.thumb, null);
 });
 
+test('hidden units sync to a second device and survive a later edit there', async () => {
+  const s = createFakeSupabase(), a = device(s), b = device(s);
+  const broc = L.makeFood('b1', { name: 'broccoli', base_qty: 4, base_unit: 'floret', calories: 14 });
+  const e = L.makeEntry('e1', broc, 4, 'floret', '2026-12-16', 'dinner');
+  await a.store.putLocal('foods', [broc]); await a.store.putLocal('entries', [e]);
+  await a.sync.syncNow();
+  const draft = { name: 'Broccoli', base_qty: 4, base_unit: 'florets', calories: 14, nutrients: broc.nutrients, units: [] };
+  const renamed = L.planUnits(broc, draft, { uses: L.unitUses('b1', { entries: [e] }) }).food;
+  await a.store.putLocal('foods', [renamed]);
+  await a.sync.syncNow();
+  assert.equal((await a.store.pending()).length, 0);
+  assert.equal(s.tables.entries.get('e1').food_name, 'broccoli', 'the entry was not rewritten');
+  await b.sync.syncNow();
+  const got = (await byId(b.store, 'foods')).b1;
+  assert.deepEqual(got.units, [{ unit: 'floret', factor: 1, renamed_to: 'florets' }]);
+  assert.equal(L.entryName((await byId(b.store, 'entries')).e1, { b1: got }), 'Broccoli');
+  // An edit on device B that doesn't touch units keeps the hidden unit.
+  const d2 = { name: 'Broccoli', base_qty: 4, base_unit: 'florets', calories: 15, nutrients: got.nutrients, units: [] };
+  const edited = L.planUnits(got, d2, { uses: L.unitUses('b1', { entries: [e] }) }).food;
+  await b.store.putLocal('foods', [edited]); await b.sync.syncNow(); await a.sync.syncNow();
+  const back = (await byId(a.store, 'foods')).b1;
+  assert.equal(back.calories, 15);
+  assert.deepEqual(back.units, [{ unit: 'floret', factor: 1, renamed_to: 'florets' }]);
+  assert.equal(L.scaleFood(back, 4, 'floret').calories, 15);
+});
+
 test('a 3-item basket keeps its order after a sync round trip and a copy', async () => {
   const s = createFakeSupabase(), a = device(s), b = device(s);
   const foods = [food('ft', 'toast'), food('fe', 'egg'), food('fc', 'coffee')];

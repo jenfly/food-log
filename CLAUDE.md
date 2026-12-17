@@ -34,12 +34,14 @@ Classic `<script>` tags, loaded in this order. No modules, no bundler.
   - Recipes (`openRecipe()`): a food with `recipe: { servings, items }`, base 1 serving, per-serving numbers from `Logic.recipeFood()`. Ingredients are picked with the Add page in pick mode (no recipes as ingredients). Saving a food recalculates the recipes that use it (`refreshRecipes()`).
   - Food photos: rows call `thumbHTML(foodId)` (bowl placeholder), then `fillThumbs(root)` swaps in `food.thumb` via `img.src` after `Logic.safeThumb()`. `showSheet()` fills its own content; lists rendered later fill themselves. The photo control (`photoRowHTML()`) is on the food and recipe pages; `makeThumb()` crops and encodes with `Logic.thumbCrop()`/`pickThumb()`. The file input `#photo-file` lives outside the sheets in `index.html`, like `#import-file`.
   - Import thumbnails (menu): `Logic.planThumbImport()` checks a JSON file of photos by `food_id`; `showThumbImport()` previews with tickboxes (foods with a photo start unticked) and `runThumbImport()` saves only `thumb`, with one undo. The file input `#thumbs-file` is in `index.html`.
+  - Names and units: past entries show the food's current name (`Logic.entryName()`; `food_name` is only the fallback) and their unit under its current name (`Logic.currentUnit()`). Calories and nutrients stay as logged. A unit a food loses stays as a hidden unit `{ unit, factor, renamed_to }`; saving a unit change goes through `Logic.planUnits()`, which can return a question that `askUnit()` shows over the page (Cancel returns to the form unsaved). `runUnitRepair()` fixes foods edited before this, once after the first sync; `askFoodUnits()` asks about what it couldn't fix when the food is copied, edited or opened. Basket rows that can't be logged say why (`basketLines()` gives `problem`), and so does the line above Log.
   - Food page (`openFoodForm()`): full screen; new foods get the paste box (`Logic.parsePasteFood()` fills the form, nothing saves until Save). Same name and brand offers "Update it". Export (menu) uses `Logic.exportBackup()` and `Logic.entriesCSV()`.
 - `sw.js`: cache-first app shell. **Bump `VERSION` whenever a cached file changes**, and add new files to `SHELL`. It deletes only `food-log-*` caches.
 
 Rules that are easy to break:
 - Today's date comes from `Logic.localDateISO()`, never `toISOString()`.
 - Missing nutrients are `null`, never 0. Totals report how many items had a value.
+- Show an entry's name with `Logic.entryName()`, never `entry.food_name`. Never rebuild `food.units` from the form's rows alone: hidden units must survive (`Logic.planUnits()` keeps them).
 - Never hard-delete: set `deleted_at`.
 - Row IDs come from `crypto.randomUUID()` on the device (imported rows use content hashes instead).
 - Never commit CSV exports or real food data (`*.csv` is gitignored). Test data must be invented, except tests that read the real CSV from a path outside the repo.
@@ -49,6 +51,7 @@ Rules that are easy to break:
 ```
 python3 -m http.server 8000        # then http://localhost:8000 (allowed as a sign-in redirect)
 node tests/test.js                 # logic.js
+node tests/units-test.js           # renamed foods and units (logic.js)
 NODE_PATH=~/.local/node_modules node tests/sync-test.js   # db.js + sync.js, fake IndexedDB + fake Supabase
 FOODS_CSV=/path/to/foods.csv node tests/import-test.js    # importer.js; without FOODS_CSV the real-export checks are skipped
 NODE_PATH=~/.local/node_modules node tests/day-smoke.js  # Day screen + basket in jsdom (real index.html and scripts)

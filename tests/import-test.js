@@ -120,6 +120,24 @@ test('re-importing fixes the order of entries already here, changing nothing els
   assert.equal(third.reorder.length, 0, 'a second re-import has nothing left to fix');
 });
 
+test('re-importing after a food is renamed and its unit changed adds no second copy', async () => {
+  const text = csv('broccoli,,4,floret,14,,,,,,,,,,,2026-12-10 01:00:00,2026-12-10 01:05:00',
+    'broccoli,,8,floret,28,,,,,,,,,,,2026-12-11 01:00:00,2026-12-11 01:05:00');
+  const first = await I.importCSV(text);
+  const f = first.foods[0];
+  const old = Object.assign({}, f, { units: f.units || [] });
+  const draft = { name: 'Broccoli florets', base_qty: 4, base_unit: 'florets', calories: 14, nutrients: f.nutrients, units: [] };
+  const renamed = L.planUnits(old, draft, { uses: L.unitUses(f.id, { entries: first.entries }) }).food;
+  assert.deepEqual(renamed.units, [{ unit: 'floret', factor: 1, renamed_to: 'florets' }]);
+  const again = await I.importCSV(text, { foods: [renamed], entries: first.entries });
+  assert.equal(again.newFoods.length, 0, 'no second Broccoli');
+  assert.equal(again.newEntries.length, 0);
+  const more = await I.importCSV(text + '\r\n' + 'broccoli,,2,floret,7,,,,,,,,,,,2026-12-12 01:00:00,2026-12-12 01:05:00', { foods: [renamed], entries: first.entries });
+  assert.equal(more.newFoods.length, 0);
+  assert.deepEqual(more.newEntries.map((e) => [e.food_id, e.unit, e.calories]), [[f.id, 'floret', 7]], 'a new row attaches to the renamed food');
+  assert.equal(L.scaleFood(renamed, 2, 'floret').calories, 7);
+});
+
 test('bad lines are reported, not imported', async () => {
   const r = await I.importCSV(csv(',,1,g,5,,,,,,,,,,,2025-10-22 19:00:00,', 'x,,0,g,5,,,,,,,,,,,2025-10-22 19:00:00,'));
   assert.equal(r.entries.length, 0);
