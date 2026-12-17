@@ -136,6 +136,18 @@ test('rankFoods puts recent and frequent first, this slot counting double', () =
   assert.deepEqual(ids({ slot: 'pm_snack', query: 'an' }), ['b']);
 });
 
+test('sortFoods orders the Foods tab by most used, recently used or name', () => {
+  const a = fd('a', 'apple'), b = fd('b', 'Banana'), c = fd('c', 'cookie'), z = fd('z', 'zucchini'), n = fd('n', 'never logged');
+  const es = [en('1', a, '2026-12-10', 'lunch'), en('2', a, '2026-12-11', 'lunch'),
+    en('3', b, '2026-12-15', 'breakfast'), en('4', c, '2026-12-01', 'lunch'), en('5', c, '2026-12-02', 'lunch'),
+    en('6', z, '2025-01-01', 'lunch'), en('7', z, '2025-01-02', 'lunch'), en('8', z, '2025-01-03', 'lunch'),
+    Object.assign(en('9', b, '2026-12-16', 'lunch'), { deleted_at: '2026-12-16T10:00:00Z' })];
+  const ids = (m) => L.sortFoods([n, z, c, b, a], es, m).map((f) => f.id);
+  assert.deepEqual(ids('used'), ['z', 'a', 'c', 'b', 'n'], 'all-time counts; a and c tie, a is more recent');
+  assert.deepEqual(ids('recent'), ['b', 'a', 'c', 'z', 'n'], 'deleted entries do not count');
+  assert.deepEqual(ids('name'), ['a', 'b', 'c', 'n', 'z']);
+});
+
 test('rescaleEntry scales the entry\'s own values and converts units', () => {
   const pb = fd('pb', 'pb', { base_qty: 32, base_unit: 'g', calories: 190, units: [{ unit: 'tbsp', factor: 15 }] });
   const e = Object.assign(en('1', pb, '2026-12-10', 'breakfast', 30, 'g'), { calories: 180, nutrients: Object.assign(L.cleanNutrients({}), { protein_g: 6 }) });

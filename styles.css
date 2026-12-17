@@ -121,6 +121,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
 .search-box svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);width:17px;height:17px;color:var(--ink-faint);pointer-events:none;}
 .search-box input{padding-left:36px;height:40px;}
 #panel-foods .searchbar{top:53px;}
+.sortrow{display:flex;align-items:center;justify-content:space-between;padding:5px 14px;font-size:13px;color:var(--ink-faint);border-bottom:1px solid var(--line);}
+.sortrow .pick{height:30px;font-size:13px;color:var(--ink-soft);}
 
 /* ---------- swipe rows ---------- */
 .swipe{position:relative;overflow:hidden;}

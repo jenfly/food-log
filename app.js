@@ -9,7 +9,8 @@
   window.Sync = Sync;
 
   var state = { foods: [], entries: [], combos: [] };
-  var view = { tab: 'day', date: L.localDateISO(), foodQuery: '', showArchived: false };
+  var view = { tab: 'day', date: L.localDateISO(), foodQuery: '', showArchived: false, foodSort: 'used' };
+  try { var savedSort = localStorage.getItem('food-log-food-sort'); if (L.FOOD_SORTS.some(function (o) { return o[0] === savedSort; })) view.foodSort = savedSort; } catch (e) {}
   var basket = L.emptyBasket();
 
   var ICON = {
@@ -414,21 +415,26 @@
   }
   function renderFoods(keepFocus) {
     var foods = L.live(state.foods).filter(function (f) { return (view.showArchived || !f.archived) && foodMatches(f, view.foodQuery); });
-    foods.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+    foods = L.sortFoods(foods, state.entries, view.foodSort);
     var archivedCount = L.live(state.foods).filter(function (f) { return f.archived; }).length;
     var p = $('panel-foods');
     if (!keepFocus || !$('food-search')) {
       p.innerHTML = '<div class="searchbar"><div class="search-box">' + ICON.search +
         '<input type="search" id="food-search" aria-label="Search foods" autocomplete="off" value="' + esc(view.foodQuery) + '"></div>' +
         '<button class="ibtn" data-action="food-new" aria-label="Add food">' + ICON.plus + '</button></div>' +
+        '<div class="sortrow"><span id="food-count"></span><label class="pick"><span id="food-sort-label"></span>' +
+        '<select id="food-sort" aria-label="Sort foods">' + L.FOOD_SORTS.map(function (o) {
+          return '<option value="' + o[0] + '"' + (o[0] === view.foodSort ? ' selected' : '') + '>' + o[1] + '</option>';
+        }).join('') + '</select></label></div>' +
         '<div id="food-list"></div>';
     }
+    $('food-count').textContent = plural(foods.length, 'food');
+    $('food-sort-label').textContent = L.FOOD_SORTS.filter(function (o) { return o[0] === view.foodSort; })[0][1];
     $('food-list').innerHTML = foods.map(function (f) {
       return '<div class="item plain' + (f.archived ? ' archived' : '') + '" data-action="food-open" data-id="' + esc(f.id) + '">' +
         itemRow(f.name, [f.brand, L.fmtQty(f.base_qty) + ' ' + f.base_unit].filter(Boolean).join(' · '), L.fmtCal(f.calories)) + '</div>';
     }).join('') +
-      '<p class="count-line">' + plural(foods.length, 'food') +
-      (archivedCount ? ' · <a href="#" data-action="toggle-archived">' + (view.showArchived ? 'hide' : 'show') + ' ' + archivedCount + ' archived</a>' : '') + '</p>';
+      (archivedCount ? '<p class="count-line"><a href="#" data-action="toggle-archived">' + (view.showArchived ? 'Hide' : 'Show') + ' ' + archivedCount + ' archived</a></p>' : '');
   }
 
   function openFoodForm(food) {
@@ -639,6 +645,11 @@
     }
     var t = ev.target;
     if (t.id === 'day-picker' && t.value) { view.date = t.value; renderDay(); }
+    else if (t.id === 'food-sort') {
+      view.foodSort = t.value;
+      try { localStorage.setItem('food-log-food-sort', t.value); } catch (e) {}
+      renderFoods(true);
+    }
     else if (t.id === 'en-unit') updateEntryDraft();
     else if (t.id === 'bk-date' && t.value) { setBasket(Object.assign({}, basket, { date: t.value })); renderWhen(); }
     else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: t.value })); renderWhen(); }

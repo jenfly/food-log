@@ -210,6 +210,30 @@
   // Foods for the Add list: recent and frequent first. Counts entries in the last 90 days, with
   // the slot being added to counting double; ties go to the most recently logged. Foods never
   // logged follow, by name. Archived and deleted foods are left out; `query` filters by words.
+  function byName(a, b) { var x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; }
+
+  // Foods tab order. 'used': most entries ever first, then most recently logged, then name.
+  // 'recent': most recently logged first. 'name': A to Z. Never-logged foods go last, by name.
+  var FOOD_SORTS = [['used', 'Most used'], ['recent', 'Recently used'], ['name', 'Name']];
+  function sortFoods(foods, entries, mode) {
+    var stat = {};
+    entries.forEach(function (e) {
+      if (e.deleted_at) return;
+      var s = stat[e.food_id] || (stat[e.food_id] = { n: 0, last: '' });
+      s.n++;
+      if (e.log_date > s.last) s.last = e.log_date;
+    });
+    var none = { n: 0, last: '' };
+    return foods.slice().sort(function (a, b) {
+      var sa = stat[a.id] || none, sb = stat[b.id] || none;
+      if (mode !== 'name') {
+        if (mode !== 'recent' && sb.n !== sa.n) return sb.n - sa.n;
+        if (sb.last !== sa.last) return sb.last > sa.last ? 1 : -1;
+      }
+      return byName(a, b);
+    });
+  }
+
   function rankFoods(foods, entries, opts) {
     opts = opts || {};
     var since = opts.today ? addDays(opts.today, -90) : '';
@@ -304,7 +328,7 @@
     fmtCal: fmtCal, fmtQty: fmtQty,
     COLUMNS: COLUMNS, TABLES: TABLES, toServerRow: toServerRow, makeFood: makeFood, makeEntry: makeEntry,
     live: live, entriesForDay: entriesForDay,
-    slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, rescaleEntry: rescaleEntry,
+    slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, sortFoods: sortFoods, FOOD_SORTS: FOOD_SORTS, rescaleEntry: rescaleEntry,
     emptyBasket: emptyBasket, basketAdd: basketAdd, basketLines: basketLines, basketToEntries: basketToEntries,
     fmtAmount: fmtAmount, nutrientRows: nutrientRows,
     PULL_OVERLAP_MS: PULL_OVERLAP_MS, pullSince: pullSince, pullQuery: pullQuery
