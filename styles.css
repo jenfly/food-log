@@ -252,3 +252,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
 .list .week-day{width:100%;border:none;border-bottom:1px solid var(--line);background:none;font:inherit;text-align:left;cursor:pointer;color:var(--ink);}
 .list .week-day:last-child{border-bottom:none;}
 .row-cal.partial{color:var(--mustard);}
+
+/* sheet handle: drag down to close */
+.sheet:not(.full){transition:transform .16s ease;}
+.sheet.dragging{transition:none;}
+.sheet-grab{position:sticky;top:-18px;z-index:2;display:flex;justify-content:center;align-items:center;height:28px;margin:-18px -16px 4px;background:var(--card);touch-action:none;cursor:grab;}
+.sheet-grab::before{content:"";width:40px;height:5px;border-radius:3px;background:var(--field);}

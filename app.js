@@ -151,6 +151,34 @@
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
 
+  // Drag a sheet down by its handle to close it: past 90px (or a quick flick) closes, otherwise it springs back.
+  var sheetDrag = null;
+  document.addEventListener('pointerdown', function (ev) {
+    var g = ev.target.closest('.sheet-grab');
+    if (!g || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    var sh = g.closest('.sheet');
+    sheetDrag = { sheet: sh, id: ev.pointerId, y0: ev.clientY, t0: Date.now(), dy: 0 };
+    sh.classList.add('dragging');
+    try { g.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+  });
+  document.addEventListener('pointermove', function (ev) {
+    if (!sheetDrag || ev.pointerId !== sheetDrag.id) return;
+    sheetDrag.dy = Math.max(0, ev.clientY - sheetDrag.y0);
+    sheetDrag.sheet.style.transform = 'translateY(' + sheetDrag.dy + 'px)';
+  });
+  function endSheetDrag(ev) {
+    if (!sheetDrag || ev.pointerId !== sheetDrag.id) return;
+    var d = sheetDrag; sheetDrag = null;
+    d.sheet.classList.remove('dragging');
+    var fast = d.dy > 30 && d.dy / Math.max(1, Date.now() - d.t0) > 0.5;
+    if (ev.type === 'pointerup' && (d.dy > 90 || fast)) {
+      d.sheet.style.transform = 'translateY(100%)';
+      setTimeout(function () { if (d.sheet.isConnected) closeSheet(); }, 160);
+    } else d.sheet.style.transform = '';
+  }
+  document.addEventListener('pointerup', endSheetDrag);
+  document.addEventListener('pointercancel', endSheetDrag);
+
   /* ---------- Day ---------- */
   // Compact rows like Track: a date row, the day's calories, then a shaded band per meal with
   // its entries below. Calories sit in one right-hand column all the way down.
@@ -271,7 +299,8 @@
   // cls 'full' makes a full-screen page (Add, Basket) instead of a sheet from the bottom.
   function showSheet(kind, inner, cls) {
     sheetKind = kind; openSwipe = null;
-    $('sheet-root').innerHTML = '<div class="sheet-backdrop' + (cls ? ' ' + cls : '') + '" data-action="sheet-close"><div class="sheet' + (cls ? ' ' + cls : '') + '">' + inner + '</div></div>';
+    var grab = cls === 'full' ? '' : '<div class="sheet-grab" aria-hidden="true"></div>';
+    $('sheet-root').innerHTML = '<div class="sheet-backdrop' + (cls ? ' ' + cls : '') + '" data-action="sheet-close"><div class="sheet' + (cls ? ' ' + cls : '') + '">' + grab + inner + '</div></div>';
     document.body.classList.add('sheet-open');
     if (!sheetInHistory) { sheetInHistory = true; history.pushState({ sheet: true }, ''); }
   }

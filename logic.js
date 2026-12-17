@@ -22,15 +22,16 @@
 
   /* ---------- nutrients ---------- */
   // Keys match the paste format. Order is the display order.
+  // Display order: protein, carbs, fiber, sugars, fat, saturated fat, cholesterol, sodium, then the rest.
   var NUTRIENTS = [
+    { key: 'protein_g', label: 'Protein', unit: 'g' },
+    { key: 'carbs_g', label: 'Carbs', unit: 'g' },
+    { key: 'fiber_g', label: 'Fiber', unit: 'g' },
+    { key: 'sugars_g', label: 'Sugars', unit: 'g' },
     { key: 'fat_g', label: 'Fat', unit: 'g' },
     { key: 'sat_fat_g', label: 'Saturated fat', unit: 'g' },
     { key: 'cholesterol_mg', label: 'Cholesterol', unit: 'mg' },
     { key: 'sodium_mg', label: 'Sodium', unit: 'mg' },
-    { key: 'carbs_g', label: 'Carbs', unit: 'g' },
-    { key: 'fiber_g', label: 'Fiber', unit: 'g' },
-    { key: 'sugars_g', label: 'Sugars', unit: 'g' },
-    { key: 'protein_g', label: 'Protein', unit: 'g' },
     { key: 'potassium_mg', label: 'Potassium', unit: 'mg' },
     { key: 'calcium_mg', label: 'Calcium', unit: 'mg' },
     { key: 'iron_mg', label: 'Iron', unit: 'mg' },

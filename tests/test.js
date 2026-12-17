@@ -224,14 +224,14 @@ test('sameFood matches name and brand, ignoring case and spacing', () => {
 });
 
 test('entriesCSV: live entries in date and meal order, quoted text, blank unknowns', () => {
-  const p = fd('p', 'Pizza, thin', { brand: 'Dr. "O"', calories: 900, nutrients: L.cleanNutrients({ fat_g: 42 }) });
+  const p = fd('p', 'Pizza, thin', { brand: 'Dr. "O"', calories: 900, nutrients: L.cleanNutrients({ protein_g: 28 }) });
   const es = [en('2', p, '2026-12-16', 'dinner', 0.5), en('1', p, '2026-12-16', 'lunch', 1),
     Object.assign(en('3', p, '2026-12-15', 'lunch'), { deleted_at: '2026-12-15T00:00:00Z' })];
   const lines = L.entriesCSV(es, [p]).trim().split('\r\n');
   assert.equal(lines.length, 3);
-  assert.equal(lines[0].split(',').slice(0, 8).join(','), 'Date,Meal,Food,Brand,Amount,Unit,Calories,Fat (g)');
-  assert.equal(lines[1], '2026-12-16,Lunch,"Pizza, thin","Dr. ""O""",1,piece,900,42' + ','.repeat(12));
-  assert.equal(lines[2], '2026-12-16,Dinner,"Pizza, thin","Dr. ""O""",0.5,piece,450,21' + ','.repeat(12));
+  assert.equal(lines[0].split(',').slice(0, 8).join(','), 'Date,Meal,Food,Brand,Amount,Unit,Calories,Protein (g)');
+  assert.equal(lines[1], '2026-12-16,Lunch,"Pizza, thin","Dr. ""O""",1,piece,900,28' + ','.repeat(12));
+  assert.equal(lines[2], '2026-12-16,Dinner,"Pizza, thin","Dr. ""O""",0.5,piece,450,14' + ','.repeat(12));
   const b = L.exportBackup({ foods: [p], entries: es }, '2026-12-16T00:00:00Z');
   assert.deepEqual([b.app, b.v, b.foods.length, b.entries.length, b.combos.length], ['food-log', 1, 1, 3, 0]);
 });
