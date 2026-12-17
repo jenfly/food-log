@@ -179,6 +179,30 @@ test('basket is kept on the device and clears with undo', async () => {
   assert.equal((await store.getMeta('basket')).items.length, 1);
 });
 
+test('Trends: averages leave out today, nutrient picker marks partial, week opens a day', async () => {
+  let ctx;
+  const { $, $$, click, input, w } = await boot(async (L, store) => {
+    ctx = await usualHistory(L, store);
+    await store.putLocal('entries', [L.makeEntry('today-1', ctx.F.bran, 550, 'g', ctx.today, 'lunch')]); // today: not averaged
+  });
+  await click($('[data-tab="trends"]'));
+  await click($('[data-action="trend-range"][data-range="7"]'));
+  assert.equal($('.trend-big b').textContent, '1,707');
+  assert.match($('.trend-head').textContent, /7 of 7 days/);
+  await click($('[data-action="trend-range"][data-range="all"]'));
+  assert.match($('.trend-head').textContent, /14 of 14 days/);
+  assert.ok($$('.week').length >= 2, 'weekly rows');
+  await input($('#trend-key'), 'protein_g', 'change');
+  assert.equal($('.trend-big b').textContent, '9.3 g', 'milk 8 g + banana 1.3 g');
+  assert.match($('.trend-head .partial').textContent, /28 of 112 foods/);
+  await click($('[data-action="week-open"]'));
+  const day = $('#sheet-root [data-action="week-day"]');
+  const date = day.dataset.date;
+  await click(day);
+  assert.equal(w.document.querySelector('.tab.active').dataset.tab, 'day');
+  assert.equal($('#day-picker').value, date);
+});
+
 const PIZZA_PASTE = fs.readFileSync(path.join(__dirname, 'fixtures/pizza-paste.json'), 'utf8');
 
 test('stage 4: the pasted pizza saves correctly and half a pizza logs as 450 calories', async () => {

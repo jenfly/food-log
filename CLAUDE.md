@@ -28,6 +28,7 @@ Classic `<script>` tags, loaded in this order. No modules, no bundler.
   - Swipe rows (`swipeRow()`): pointer events with `touch-action: pan-y`, so only a sideways drag opens a row; one open at a time.
   - Basket: `{ date, slot, items }` in IndexedDB `meta` (device only, never synced). Items point at foods, so logging uses the food's current nutrition.
   - Undo: `toast(msg, { label: 'Undo', fn })`. Deletes are soft (`deleted_at`), so undo just clears it.
+  - Trends (`renderTrends()`): range (saved on the device) and nutrient (always opens on calories) feed `Logic.trendRange()`, `trendSummary()` and `weeklyTrend()`. Ranges end yesterday; only logged days count; days without a value for the nutrient are left out, never 0.
   - Food page (`openFoodForm()`): full screen; new foods get the paste box (`Logic.parsePasteFood()` fills the form, nothing saves until Save). Same name and brand offers "Update it". Export (menu) uses `Logic.exportBackup()` and `Logic.entriesCSV()`.
 - `sw.js`: cache-first app shell. **Bump `VERSION` whenever a cached file changes**, and add new files to `SHELL`. It deletes only `food-log-*` caches.
 

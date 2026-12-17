@@ -190,8 +190,78 @@
     $('panel-day').innerHTML = h;
   }
 
+  /* ---------- Trends (rules in misc/screens.md) ---------- */
+  // Range persists on the device; the nutrient always opens on calories.
+  var trend = { range: '30', key: 'calories', custom: null };
+  try { var savedRange = localStorage.getItem('food-log-trend-range'); if (L.TREND_RANGES.some(function (o) { return o[0] === savedRange; })) trend.range = savedRange; } catch (e) {}
+  function trendNutrient(key) { return L.NUTRIENTS.filter(function (n) { return n.key === key; })[0]; }
+  function trendFmt(v, key) {
+    if (v === null) return '';
+    if (key === 'calories') return L.fmtCal(v);
+    var n = trendNutrient(key);
+    return L.fmtAmount(v, n.unit) + ' ' + n.unit;
+  }
+  function trendLabel(key) { return key === 'calories' ? 'Calories' : trendNutrient(key).label; }
+  function shortDay(iso, today) { var p = L.dayParts(iso, today); return p.sub; }
   function renderTrends() {
-    $('panel-trends').innerHTML = '<p class="empty-note">Averages and the weekly chart are on the way.</p>';
+    var today = L.localDateISO();
+    if (!trend.custom) trend.custom = { from: L.addDays(today, -30), to: L.addDays(today, -1) };
+    var range = L.trendRange(trend.range, today, state.entries, trend.custom);
+    var sum = L.trendSummary(state.entries, trend.key, range);
+    var weeks = L.weeklyTrend(state.entries, trend.key, range).reverse();
+    var max = weeks.reduce(function (m, w) { return w.average !== null && w.average > m ? w.average : m; }, 0);
+    var h = '<div class="seg" role="group" aria-label="Range">' + L.TREND_RANGES.map(function (o) {
+      return '<button data-action="trend-range" data-range="' + o[0] + '"' + (o[0] === trend.range ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + o[1] + '</button>';
+    }).join('') + '</div>';
+    if (trend.range === 'custom') {
+      h += '<div class="when trend-when"><label class="pick"><span>' + esc(L.dayLabel(trend.custom.from, today)) + '</span><input type="date" id="trend-from" value="' + trend.custom.from + '" aria-label="From"></label>' +
+        '<span>to</span><label class="pick"><span>' + esc(L.dayLabel(trend.custom.to, today)) + '</span><input type="date" id="trend-to" value="' + trend.custom.to + '" aria-label="To"></label></div>';
+    }
+    h += '<div class="trend-head"><label class="pick"><span>' + esc(trendLabel(trend.key)) + '</span><select id="trend-key" aria-label="Nutrient">' +
+      '<option value="calories"' + (trend.key === 'calories' ? ' selected' : '') + '>Calories</option>' +
+      L.NUTRIENTS.map(function (n) { return '<option value="' + n.key + '"' + (n.key === trend.key ? ' selected' : '') + '>' + esc(n.label) + '</option>'; }).join('') +
+      '</select></label>';
+    if (sum.average === null) {
+      h += '<p class="trend-big"><b>–</b></p><p class="trend-sub">' + (sum.logged ? 'No ' + esc(trendLabel(trend.key).toLowerCase()) + ' data in this range' : 'Nothing logged in this range') + '</p></div>';
+      $('panel-trends').innerHTML = h; return;
+    }
+    h += '<p class="trend-big"><b>' + esc(trendFmt(sum.average, trend.key)) + '</b> <span>average</span></p>' +
+      '<p class="trend-sub">' + sum.days.toLocaleString('en-US') + ' of ' + sum.span.toLocaleString('en-US') + (sum.span === 1 ? ' day' : ' days') + ' · ' +
+      esc(shortDay(range.from, today)) + ' to ' + esc(shortDay(range.to, today)) + (range.from.slice(0, 4) !== range.to.slice(0, 4) || range.to.slice(0, 4) !== today.slice(0, 4) ? ', ' + range.to.slice(0, 4) : '') + '</p>' +
+      (sum.partial ? '<p class="trend-sub partial">Partial: ' + sum.known.toLocaleString('en-US') + ' of ' + sum.of.toLocaleString('en-US') + ' foods have a value</p>' : '') +
+      (trend.range !== 'custom' ? '<p class="trend-sub">Today is left out</p>' : '') + '</div>';
+    var avgPct = max ? sum.average / max * 100 : 0;
+    h += '<div class="band-label">Weekly average per logged day</div><div class="weeks" style="--avg:' + avgPct.toFixed(1) + '%">' + weeks.map(function (w) {
+      var label = L.weekLabel(w.start, today);
+      if (w.average === null) {
+        return '<div class="week empty"><span class="wl">' + esc(label) + '</span><span class="track"></span><span class="wv">' + (w.days.length ? 'No data' : '') + '</span></div>';
+      }
+      var pct = (w.average / max * 100).toFixed(1);
+      return '<button class="week' + (w.partial ? ' partial' : '') + '" data-action="week-open" data-start="' + w.start + '" title="' + esc(label + ': ' + trendFmt(w.average, trend.key) + ' average over ' + plural(w.count, 'day')) + '">' +
+        '<span class="wl">' + esc(label) + '<small>' + plural(w.count, 'day') + '</small></span>' +
+        '<span class="track"><span class="bar" style="width:' + pct + '%"></span></span>' +
+        '<span class="wv">' + esc(trendFmt(w.average, trend.key)) + '</span></button>';
+    }).join('') + '</div>' +
+      '<p class="count-line trend-key"><span class="avg-mark"></span> Average for the range</p>';
+    $('panel-trends').innerHTML = h;
+  }
+  function openWeek(start) {
+    var today = L.localDateISO(), range = L.trendRange(trend.range, today, state.entries, trend.custom);
+    var w = L.weeklyTrend(state.entries, trend.key, range).filter(function (x) { return x.start === start; })[0];
+    if (!w) return;
+    var byDate = {}; w.days.forEach(function (d) { byDate[d.date] = d; });
+    var rows = '';
+    for (var i = 0; i < 7; i++) {
+      var d = L.addDays(start, i);
+      if (d < range.from || d > range.to) continue;
+      var x = byDate[d];
+      rows += '<button class="row week-day" data-action="week-day" data-date="' + d + '"><span class="row-name">' + esc(L.dayLabel(d, today)) + '</span>' +
+        '<span class="row-cal' + (x && x.known < x.of ? ' partial' : '') + '">' + (x ? (x.known ? esc(trendFmt(x.value, trend.key)) : 'No data') : 'Nothing logged') + '</span></button>';
+    }
+    showSheet('week', '<h2>' + esc(L.weekLabel(start, today)) + '</h2>' +
+      '<p class="sheet-sub">' + esc(trendLabel(trend.key)) + ': ' + esc(trendFmt(w.average, trend.key)) + ' average over ' + plural(w.count, 'day') + '</p>' +
+      '<div class="list">' + rows + '</div>' +
+      '<div class="form-actions"><button class="btn-plain" data-action="sheet-close">Close</button></div>');
   }
 
   /* ---------- sheets ----------
@@ -722,6 +792,13 @@
     else if (a === 'basket-nutrition') openBasketNutrition();
     else if (a === 'basket-log') { el.disabled = true; logBasket(); }
     else if (a === 'day-next') { view.date = L.addDays(view.date, 1); renderDay(); }
+    else if (a === 'trend-range') {
+      trend.range = el.dataset.range;
+      try { localStorage.setItem('food-log-trend-range', trend.range); } catch (e) {}
+      renderTrends();
+    }
+    else if (a === 'week-open') openWeek(el.dataset.start);
+    else if (a === 'week-day') { closeSheet(); view.date = el.dataset.date; setTab('day'); }
     else if (a === 'food-new') openFoodForm(null);
     else if (a === 'food-open') openFoodForm(foodById(el.dataset.id));
     else if (a === 'food-archive') {
@@ -768,6 +845,8 @@
       renderFoods(true);
     }
     else if (t.id === 'en-unit') updateEntryDraft();
+    else if (t.id === 'trend-key') { trend.key = t.value; renderTrends(); }
+    else if ((t.id === 'trend-from' || t.id === 'trend-to') && t.value) { trend.custom[t.id === 'trend-from' ? 'from' : 'to'] = t.value; renderTrends(); }
     else if (t.id === 'bk-date' && t.value) { setBasket(Object.assign({}, basket, { date: t.value })); renderWhen(); }
     else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: t.value })); renderWhen(); }
     else if (t.dataset && t.dataset.bkUnit) { t.previousElementSibling.textContent = t.value; editBasketItem(t.dataset.bkUnit, { unit: t.value }); }

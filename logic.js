@@ -403,6 +403,81 @@
   }
   function round2(v) { return Math.round(v * 100) / 100; }
 
+  /* ---------- trends (rules in misc/screens.md) ---------- */
+  // Whole days from a to b (b - a), safe across daylight-saving changes.
+  function daysBetween(a, b) {
+    var x = a.split('-').map(Number), y = b.split('-').map(Number);
+    return Math.round((Date.UTC(y[0], y[1] - 1, y[2]) - Date.UTC(x[0], x[1] - 1, x[2])) / 864e5);
+  }
+  function weekStart(iso) { return addDays(iso, -parseISODate(iso).getDay()); } // weeks start on Sunday
+  var TREND_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All'], ['custom', 'Custom']];
+  // { from, to, span } for a range kind. Ranges end yesterday: today is usually incomplete.
+  // 'all' starts at the first logged day; 'custom' uses custom.from/to, capped at yesterday.
+  function trendRange(kind, today, entries, custom) {
+    var to = addDays(today, -1), from;
+    if (kind === 'all') {
+      from = to;
+      entries.forEach(function (e) { if (!e.deleted_at && e.log_date < from) from = e.log_date; });
+    } else if (kind === 'custom' && custom && custom.from && custom.to) {
+      var a = custom.from < custom.to ? custom.from : custom.to, b = custom.from < custom.to ? custom.to : custom.from;
+      from = a; if (b < to) to = b;
+    } else {
+      from = addDays(today, -(parseInt(kind, 10) || 7));
+    }
+    return { from: from, to: to, span: from > to ? 0 : daysBetween(from, to) + 1 };
+  }
+  // Per logged day in [from, to]: { value, known, of } for 'calories' or a nutrient key.
+  // `known` counts entries with a value, so a day can be partial; missing values are never 0.
+  function dailyValues(entries, key, from, to) {
+    var out = {};
+    entries.forEach(function (e) {
+      if (e.deleted_at || e.log_date < from || e.log_date > to) return;
+      var d = out[e.log_date] || (out[e.log_date] = { value: 0, known: 0, of: 0 });
+      var v = key === 'calories' ? e.calories : (e.nutrients || {})[key];
+      d.of++;
+      if (isNum(v)) { d.value += v; d.known++; }
+    });
+    return out;
+  }
+  // Average per day over the days that have a value. `days` counts them; known/of count entries.
+  function averageOf(daily, dates) {
+    var sum = 0, days = 0, known = 0, of = 0;
+    dates.forEach(function (d) {
+      var x = daily[d]; if (!x) return;
+      known += x.known; of += x.of;
+      if (x.known) { sum += x.value; days++; }
+    });
+    return { average: days ? sum / days : null, days: days, known: known, of: of, partial: known < of };
+  }
+  function trendSummary(entries, key, range) {
+    var daily = dailyValues(entries, key, range.from, range.to);
+    var r = averageOf(daily, Object.keys(daily));
+    r.span = range.span; r.logged = Object.keys(daily).length;
+    return r;
+  }
+  // Sunday-to-Saturday weeks covering the range, oldest first. Weeks with nothing logged have
+  // average null, so the chart leaves a gap. Each week lists its logged days with their values.
+  function weeklyTrend(entries, key, range) {
+    if (range.from > range.to) return [];
+    var daily = dailyValues(entries, key, range.from, range.to), weeks = [];
+    for (var w = weekStart(range.from); w <= range.to; w = addDays(w, 7)) {
+      var dates = [];
+      for (var i = 0; i < 7; i++) { var d = addDays(w, i); if (d >= range.from && d <= range.to && daily[d]) dates.push(d); }
+      var a = averageOf(daily, dates);
+      a.start = w; a.end = addDays(w, 6);
+      a.days = dates.map(function (d) { return { date: d, value: daily[d].known ? daily[d].value : null, known: daily[d].known, of: daily[d].of }; });
+      a.count = a.days.filter(function (d) { return d.known; }).length;
+      weeks.push(a);
+    }
+    return weeks;
+  }
+  function weekLabel(start, today) {
+    var a = parseISODate(start), b = parseISODate(addDays(start, 6));
+    var s = MONTHS[a.getMonth()] + ' ' + a.getDate() + '–' + (a.getMonth() === b.getMonth() ? '' : MONTHS[b.getMonth()] + ' ') + b.getDate();
+    var y = parseISODate(today).getFullYear();
+    return a.getFullYear() === y && b.getFullYear() === y ? s : s + ', ' + b.getFullYear();
+  }
+
   var api = {
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
@@ -414,6 +489,8 @@
     slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, sortFoods: sortFoods, FOOD_SORTS: FOOD_SORTS, rescaleEntry: rescaleEntry,
     emptyBasket: emptyBasket, basketAdd: basketAdd, basketLines: basketLines, basketToEntries: basketToEntries,
     fmtAmount: fmtAmount, nutrientRows: nutrientRows,
+    daysBetween: daysBetween, weekStart: weekStart, TREND_RANGES: TREND_RANGES, trendRange: trendRange, dailyValues: dailyValues,
+    trendSummary: trendSummary, weeklyTrend: weeklyTrend, weekLabel: weekLabel,
     parsePasteFood: parsePasteFood, sameFood: sameFood, exportBackup: exportBackup, entriesCSV: entriesCSV,
     PULL_OVERLAP_MS: PULL_OVERLAP_MS, pullSince: pullSince, pullQuery: pullQuery
   };

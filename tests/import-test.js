@@ -112,6 +112,12 @@ if (real) {
     assert.equal(a.days, 79);
     assert.equal(Math.round(a.average), 1770);
   });
+  test('Trends: a custom range of Oct 22, 2025 to Jan 8, 2026 shows 1,770 over 79 of 79 days', async () => {
+    await load();
+    const range = L.trendRange('custom', '2026-12-16', r.entries, { from: '2025-10-22', to: '2026-01-08' });
+    const t = L.trendSummary(r.entries, 'calories', range);
+    assert.deepEqual([L.fmtCal(t.average), t.days, t.span], ['1,770', 79, 79]);
+  });
   test('export: day totals', async () => {
     await load();
     assert.deepEqual(day('2025-12-05'), { calories: 2478, count: 17 });
