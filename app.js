@@ -733,11 +733,13 @@
 
   /* ---------- food page: paste box, all fields, other units (paste rules in misc/paste-format.md) ---------- */
   var foodDraft = null; // { id, source, dupOk } while the food page is open
-  function numVal(v) { return v === null || v === undefined ? '' : String(v); }
   function openFoodForm(food) {
     var f = food || { name: '', brand: '', base_qty: 1, base_unit: '', calories: '', nutrients: {}, units: [] };
     recipeDraft = null;
-    foodDraft = { id: food ? food.id : '', source: food ? food.source : 'manual', dupOk: false, thumb: food ? L.safeThumb(food.thumb) : null, thumbChanged: false, rows: {} };
+    // exact: full values behind the rounded number fields; rows: saved other units; rs: the food as it
+    // was before the first Rescale; rescaled: Apply was used; mismatchOk: the amount question was answered.
+    foodDraft = { id: food ? food.id : '', source: food ? food.source : 'manual', dupOk: false, thumb: food ? L.safeThumb(food.thumb) : null, thumbChanged: false,
+      rows: {}, exact: {}, hidden: null, rs: null, rescaled: false, mismatchOk: false, editing: !!food };
     var h = '<div class="screen-head"><button class="ibtn" data-action="sheet-close" aria-label="Close">' + ICON.close + '</button>' +
       '<h2 id="ff-title">' + (food ? 'Edit food' : 'New food') + '</h2></div>' +
       '<form id="food-form" class="screen-body ff" autocomplete="off" novalidate>';
@@ -751,17 +753,18 @@
       '<div class="field"><label for="ff-name">Name</label><input type="text" id="ff-name" value="' + esc(f.name) + '"></div>' +
       '<div class="field"><label for="ff-brand">Brand</label><input type="text" id="ff-brand" value="' + esc(f.brand || '') + '"></div>' +
       '<div class="field-row">' +
-      '<div class="field"><label for="ff-qty">Amount</label><input type="number" id="ff-qty" step="any" min="0" inputmode="decimal" value="' + esc(numVal(f.base_qty)) + '"></div>' +
+      '<div class="field"><label for="ff-qty">Amount</label><input type="number" id="ff-qty" step="any" min="0" inputmode="decimal" value="' + esc(remember('ff-qty', f.base_qty)) + '"></div>' +
       '<div class="field"><label for="ff-unit">Unit</label><input type="text" id="ff-unit" value="' + esc(f.base_unit) + '"></div>' +
-      '<div class="field"><label for="ff-cal">Calories</label><input type="number" id="ff-cal" step="any" min="0" inputmode="decimal" value="' + esc(numVal(f.calories)) + '"></div>' +
-      '</div></div>' +
+      '<div class="field"><label for="ff-cal">Calories</label><input type="number" id="ff-cal" step="any" min="0" inputmode="decimal" value="' + esc(remember('ff-cal', f.calories)) + '"></div>' +
+      '</div>' + (food && !food.recipe ? '<button type="button" class="link rs-link" id="rs-link" data-action="ff-rescale">Rescale</button><div class="rs-box" id="rs-box" hidden></div>' : '') +
+      '</div>' +
       '<div class="band-label">Other units</div><div id="ff-units"></div>' +
       '<button type="button" class="ff-addunit" data-action="ff-add-unit">' + ICON.plusCircle + 'Add a unit</button>' +
       '<div class="band-label">Nutrients</div><div class="ff-nuts">' +
       L.NUTRIENTS.map(function (n) {
         var v = f.nutrients ? f.nutrients[n.key] : null;
         return '<label class="ff-nut" for="ff-n-' + n.key + '"><span>' + esc(n.label) + '</span>' +
-          '<input type="number" id="ff-n-' + n.key + '" data-nut="' + n.key + '" step="any" min="0" inputmode="decimal" value="' + esc(numVal(v)) + '">' +
+          '<input type="number" id="ff-n-' + n.key + '" data-nut="' + n.key + '" step="any" min="0" inputmode="decimal" value="' + esc(remember('ff-n-' + n.key, v)) + '">' +
           '<span class="u">' + n.unit + '</span></label>';
       }).join('') + '</div>' +
       (food ? '<button type="button" class="ff-addunit ff-to-recipe" data-action="ff-to-recipe" data-id="' + esc(food.id) + '">' + ICON.plusCircle + 'Turn into a recipe</button>' : '') +
@@ -776,7 +779,22 @@
   }
   /* Other units: "[qty] [unit] = [base] <main unit>". Amounts show rounded to 2 decimals; each row
      remembers its saved factor (foodDraft.rows), so a row that isn't edited keeps it exactly. */
-  function shown(v) { return v === null || v === undefined || !isFinite(v) ? '' : String(Math.round(v * 100) / 100); }
+  function shown(v) { return typeof v !== 'number' || !isFinite(v) ? '' : String(Math.round(v * 100) / 100); }
+  /* Amount, calories and nutrients show 2 decimals too. foodDraft.exact keeps each field's full
+     value, used for as long as the field still shows it, so saving an unedited field never
+     replaces the stored value with the rounded one. */
+  function remember(id, v) {
+    var t = shown(v);
+    foodDraft.exact[id] = { shown: t, value: typeof v === 'number' && isFinite(v) ? v : null };
+    return t;
+  }
+  function setNum(id, v) { $(id).value = remember(id, v); }
+  function getNum(id) {
+    var raw = $(id).value.trim(), x = foodDraft.exact[id];
+    if (x && raw === x.shown) return x.value;
+    return raw === '' ? null : parseFloat(raw);
+  }
+  function fieldEdited(id) { var x = foodDraft.exact[id]; return !x || $(id).value.trim() !== x.shown; }
   var rowSeq = 0;
   function unitRowHTML(u) {
     var k = 'r' + (++rowSeq), p = u.factor > 0 ? L.unitPair(u) : { qty: u.qty, base: u.base };
@@ -843,8 +861,8 @@
     if (r.error) { msg.textContent = r.error; msg.className = 'err'; return; }
     var f = r.food;
     $('ff-name').value = f.name || ''; $('ff-brand').value = f.brand || '';
-    $('ff-qty').value = numVal(f.base_qty); $('ff-unit').value = f.base_unit || ''; $('ff-cal').value = numVal(f.calories);
-    L.NUTRIENT_KEYS.forEach(function (k) { $('ff-n-' + k).value = numVal(f.nutrients[k]); });
+    setNum('ff-qty', f.base_qty); $('ff-unit').value = f.base_unit || ''; setNum('ff-cal', f.calories);
+    L.NUTRIENT_KEYS.forEach(function (k) { setNum('ff-n-' + k, f.nutrients[k]); });
     renderUnitRows(f.units);
     foodDraft.source = f.source; foodDraft.dupOk = false;
     msg.className = '';
@@ -860,11 +878,11 @@
   // answers: what the unit questions were answered with so far (Logic.planUnits).
   function submitFoodForm(answers) {
     var name = $('ff-name').value.trim(), unit = $('ff-unit').value.trim(), brand = $('ff-brand').value.trim() || null;
-    var qty = parseFloat($('ff-qty').value), cal = parseFloat($('ff-cal').value);
+    var qty = getNum('ff-qty'), cal = getNum('ff-cal');
     if (!name || !unit || !(qty > 0) || !(cal >= 0)) { toast('Fill in name, amount, unit and calories'); return; }
     var nutrients = {}, bad = null;
     L.NUTRIENTS.forEach(function (n) {
-      var raw = $('ff-n-' + n.key).value.trim(), v = raw === '' ? null : parseFloat(raw);
+      var raw = $('ff-n-' + n.key).value.trim(), v = getNum('ff-n-' + n.key);
       if (raw !== '' && !(v >= 0)) bad = n.label;
       nutrients[n.key] = raw === '' ? null : v;
     });
@@ -877,7 +895,16 @@
       var same = L.sameFood(state.foods, name, brand);
       if (same) { setNotice(dupNotice(same)); $('food-form').scrollTop = 0; return; }
     }
+    // The amount typed over but no nutrient edited: offer to scale the nutrients to match.
+    if (existing && foodDraft.editing && foodDraft.id === existing.id && !foodDraft.rescaled && !foodDraft.mismatchOk &&
+        unit === existing.base_unit && qty !== existing.base_qty && fieldEdited('ff-qty') &&
+        !L.NUTRIENT_KEYS.some(function (k) { return fieldEdited('ff-n-' + k); }) &&
+        L.NUTRIENT_KEYS.some(function (k) { return nutrients[k] > 0; })) {
+      askMismatch(existing.base_qty, qty, unit);
+      return;
+    }
     var fields = { name: name, brand: brand, base_qty: qty, base_unit: unit, calories: cal, nutrients: L.cleanNutrients(nutrients), units: units };
+    if (foodDraft.hidden) fields.hidden = foodDraft.hidden; // converted by Rescale
     if (foodDraft.thumbChanged) fields.thumb = foodDraft.thumb; // otherwise an existing food keeps its photo
     var row;
     if (existing) {
@@ -898,6 +925,113 @@
       toast((existing ? 'Saved ' : 'Added ') + name + (rr.rows.length ? ' and updated ' + plural(rr.rows.length, 'recipe') : '') + stuckText(rr.stuck));
     });
   }
+  /* ---------- Rescale: show the food per a different amount (misc/screens.md) ---------- */
+  // The food as the form has it now, at full precision: { food } or { error }.
+  function formFood() {
+    var unit = $('ff-unit').value.trim(), qty = getNum('ff-qty'), cal = getNum('ff-cal');
+    if (!unit || !(qty > 0) || !(cal >= 0)) return { error: 'Fill in amount, unit and calories first' };
+    var cu = checkedUnits(unit), nutrients = {}, bad = false;
+    if (cu.error) return { error: cu.error };
+    L.NUTRIENT_KEYS.forEach(function (k) { var v = getNum('ff-n-' + k); if (v !== null && !(v >= 0)) bad = true; nutrients[k] = v === null ? null : v; });
+    if (bad) return { error: 'Nutrients must be numbers or blank' };
+    var saved = foodById(foodDraft.id);
+    var hidden = foodDraft.hidden || ((saved && saved.units) || []).filter(function (u) { return u && u.renamed_to; });
+    var units = cu.units.map(function (u) { var v = Object.assign({}, u); delete v.orig; return v; }).concat(hidden);
+    return { food: { id: foodDraft.id, base_qty: qty, base_unit: unit, calories: cal, nutrients: nutrients, units: units } };
+  }
+  // What to rescale from: the food as it was before the last Apply if nothing was edited since
+  // (so going there and back is exact), otherwise the form as it is.
+  function rescaleBasis() {
+    var r = formFood();
+    if (r.error) return r;
+    if (foodDraft.rs && foodDraft.rs.key === JSON.stringify(r.food)) return { food: foodDraft.rs.src, now: r.food };
+    return { food: r.food, now: r.food };
+  }
+  function openRescale() {
+    var b = rescaleBasis();
+    if (b.error) { toast(b.error); return; }
+    var list = L.unitsOf(b.now), saved = foodById(foodDraft.id), start = saved && L.usualAmount(state.entries, saved);
+    if (!start || list.indexOf(start.unit) === -1) start = { qty: b.now.base_qty, unit: b.now.base_unit };
+    var unitCtl = list.length > 1
+      ? '<select id="rs-unit" aria-label="Unit">' + list.map(function (u) { return '<option value="' + esc(u) + '"' + (u === start.unit ? ' selected' : '') + '>' + esc(u) + '</option>'; }).join('') + '</select>'
+      : '<span class="rs-unit" id="rs-unit-text">' + esc(start.unit) + '</span>';
+    $('rs-box').innerHTML = '<div class="rs-line"><label for="rs-qty">Show this food per</label>' +
+      '<input type="number" id="rs-qty" step="any" min="0" inputmode="decimal" value="' + esc(shown(start.qty)) + '">' + unitCtl + '</div>' +
+      '<p class="rs-preview" id="rs-preview" aria-live="polite"></p>' +
+      '<div class="form-actions"><button type="button" class="btn-plain" data-action="rs-cancel">Cancel</button><span class="spacer"></span>' +
+      '<button type="button" class="btn-primary" data-action="rs-apply" id="rs-apply">Apply</button></div>';
+    $('rs-box').hidden = false; $('rs-link').hidden = true;
+    updateRescale();
+  }
+  function closeRescale() { var bx = $('rs-box'); if (!bx) return; bx.hidden = true; bx.innerHTML = ''; $('rs-link').hidden = false; }
+  function rescaleOpen() { var bx = $('rs-box'); return !!bx && !bx.hidden; }
+  // { basis, result, qty, unit } for the box as typed, or { error }.
+  function rescalePlan() {
+    var b = rescaleBasis();
+    if (b.error) return b;
+    var qty = parseFloat($('rs-qty').value), unit = $('rs-unit') ? $('rs-unit').value : $('rs-unit-text').textContent;
+    if (!(qty > 0)) return { error: 'Enter an amount above 0' };
+    var r = L.rescaleFood(b.food, qty, unit);
+    return r ? { basis: b, result: r, qty: qty, unit: unit } : { error: 'Can’t work out ' + unit + ' for this food' };
+  }
+  function updateRescale() {
+    if (!rescaleOpen()) return;
+    var p = rescalePlan(), el = $('rs-preview');
+    $('rs-apply').disabled = !!p.error;
+    el.classList.toggle('err', !!p.error);
+    if (p.error) { el.textContent = p.error; return; }
+    var now = p.basis.now;
+    el.textContent = shown(now.base_qty) + ' ' + now.base_unit + ' · ' + L.fmtCal(now.calories) + ' cal → ' +
+      shown(p.qty) + ' ' + p.unit + ' · ' + L.fmtCal(p.result.calories) + ' cal';
+  }
+  // Puts the rescaled numbers in the form. Nothing is saved until Save.
+  function applyRescale() {
+    var p = rescalePlan();
+    if (p.error) { updateRescale(); return; }
+    var r = p.result, src = p.basis.food;
+    setNum('ff-qty', r.base_qty); setNum('ff-cal', r.calories);
+    L.NUTRIENT_KEYS.forEach(function (k) { setNum('ff-n-' + k, r.nutrients[k]); });
+    if (JSON.stringify(r.units) !== JSON.stringify(p.basis.now.units) || r.base_unit !== p.basis.now.base_unit) {
+      // A new main unit: rows keep the name they had when the page opened, so renames still count.
+      var saved = foodById(foodDraft.id), origs = {}, had = {};
+      readUnitRows().forEach(function (u) { if (u.unit) origs[u.unit] = u.orig; });
+      if (saved) L.unitsOf(saved).slice(1).forEach(function (u) { had[u] = true; });
+      $('ff-unit').value = r.base_unit;
+      renderUnitRows(r.units.filter(function (u) { return !u.renamed_to; }).map(function (u) {
+        return Object.assign({}, u, { orig: origs.hasOwnProperty(u.unit) ? origs[u.unit] : had[u.unit] ? u.unit : '' });
+      }));
+      foodDraft.hidden = r.units.filter(function (u) { return u.renamed_to; });
+    }
+    foodDraft.rescaled = true;
+    closeRescale();
+    foodDraft.rs = { src: src, key: JSON.stringify(formFood().food) };
+  }
+
+  // Asked on Save when only the amount was typed over: scale the nutrients (and calories, if not
+  // edited) by new ÷ old, or keep them as typed. Either way it then saves.
+  function askMismatch(from, to, unit) {
+    closeAsk();
+    asking = { q: null, onAnswer: null, onCancel: null };
+    var el = document.createElement('div');
+    el.className = 'ask-layer'; el.id = 'ask-layer'; el.dataset.action = 'ask-cancel';
+    el.innerHTML = '<div class="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title">' +
+      '<p id="ask-title">You changed the amount from ' + esc(shown(from)) + ' to ' + esc(shown(to)) + ' ' + esc(unit) + '. Adjust the nutrients to match?</p>' +
+      '<div class="form-actions"><button type="button" class="btn-plain" data-action="mm-keep">Keep as typed</button><span class="spacer"></span>' +
+      '<button type="button" class="btn-primary" data-action="mm-adjust" data-from="' + from + '" data-to="' + to + '">Adjust</button></div></div>';
+    document.body.appendChild(el);
+  }
+  function answerMismatch(adjust, from, to) {
+    closeAsk();
+    if (!foodDraft || !$('food-form')) return;
+    if (adjust) {
+      var k = to / from;
+      L.NUTRIENT_KEYS.forEach(function (n) { var v = getNum('ff-n-' + n); if (v !== null) setNum('ff-n-' + n, L.tidy(v * k)); });
+      if (!fieldEdited('ff-cal')) setNum('ff-cal', L.tidy(getNum('ff-cal') * k));
+    }
+    foodDraft.mismatchOk = true;
+    submitFoodForm();
+  }
+
   // " · Porridge not updated: check the unit of Oats (cup)" for recipes refreshRecipes left alone.
   function stuckText(stuck) {
     if (!stuck.length) return '';
@@ -1553,6 +1687,11 @@
     else if (a === 'photo-pick') { var pf = $('photo-file'); pf.value = ''; pf.click(); }
     else if (a === 'photo-remove') { var pd = photoDraft(), was = pd && pd.thumb; setDraftThumb(null); if (was) toast('Photo removed', { label: 'Undo', fn: function () { if (photoDraft() === pd) setDraftThumb(was); } }); }
     else if (a === 'ff-add-unit') addUnitRow();
+    else if (a === 'ff-rescale') openRescale();
+    else if (a === 'rs-cancel') closeRescale();
+    else if (a === 'rs-apply') applyRescale();
+    else if (a === 'mm-keep') answerMismatch(false);
+    else if (a === 'mm-adjust') answerMismatch(true, parseFloat(el.dataset.from), parseFloat(el.dataset.to));
     else if (a === 'ff-remove-unit') el.closest('.ff-unit-row').remove();
     else if (a === 'ff-add-anyway') { foodDraft.dupOk = true; setNotice(''); submitFoodForm(); }
     else if (a === 'ff-update-existing') {
@@ -1567,7 +1706,8 @@
     var t = ev.target;
     if (t.id === 'food-search') { view.foodQuery = t.value; renderFoods(true); }
     else if (t.id === 'ff-paste') applyPaste(t.value);
-    else if (t.id === 'ff-unit') Array.prototype.forEach.call(document.querySelectorAll('#ff-units .u-base'), function (b) { b.textContent = t.value.trim(); });
+    else if (t.id === 'ff-unit') { Array.prototype.forEach.call(document.querySelectorAll('#ff-units .u-base'), function (b) { b.textContent = t.value.trim(); }); updateRescale(); }
+    else if (t.closest && t.closest('#food-form') && rescaleOpen()) updateRescale(); // the box follows the form, unsaved edits included
     else if (t.id === 'add-search') { adding.query = t.value; renderAddList(); }
     else if (t.id === 'ask-x' || t.id === 'ask-q') { var dr = $('ask-diff'); if (dr) dr.checked = true; }
     else if (t.id === 'en-qty') updateEntryDraft();
@@ -1594,6 +1734,7 @@
       renderFoods(true);
     }
     else if (t.id === 'en-unit') updateEntryDraft();
+    else if (t.id === 'rs-unit') updateRescale();
     else if (t.id === 'trend-key') { trend.key = t.value; renderTrends(); }
     else if ((t.id === 'trend-from' || t.id === 'trend-to') && t.value) { trend.custom[t.id === 'trend-from' ? 'from' : 'to'] = t.value; renderTrends(); }
     else if (t.id === 'bk-date' && t.value) { setBasket(Object.assign({}, basket, { date: t.value })); renderWhen(); }

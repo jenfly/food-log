@@ -319,4 +319,78 @@ test('a row saved unedited keeps its factor; hidden renamed units survive; typed
   assert.ok(r2.food.units.some((u) => u.unit === 'piece' && u.renamed_to === 'floret'), 'hidden unit kept');
 });
 
+/* ---------- Rescale: the same food per a different amount ---------- */
+function yogurt() {
+  return L.makeFood('y', { name: 'Greek yogurt', base_qty: 255, base_unit: 'g', calories: 160.65,
+    nutrients: { protein_g: 10.2, carbs_g: 12.75, fat_g: 4.97 }, units: [{ unit: 'cup', factor: 255 }] }, T0);
+}
+function brocG() {
+  return broccoli({ nutrients: L.cleanNutrients({ protein_g: 0.96 }),
+    units: [{ unit: 'g', factor: 0.1, qty: 10, base: 1 }, { unit: 'cup', factor: 3 }, { unit: 'piece', factor: 1, renamed_to: 'floret' }] });
+}
+const asFood = (old, r) => Object.assign({}, old, r);
+
+test('yogurt from 255 g to 175 g: 110.25 calories, 7 g protein, 8.75 g carbs; blanks stay blank', () => {
+  const r = L.rescaleFood(yogurt(), 175, 'g');
+  assert.deepEqual([r.base_qty, r.base_unit, r.calories, r.nutrients.protein_g, r.nutrients.carbs_g], [175, 'g', 110.25, 7, 8.75]);
+  assert.equal(r.nutrients.fiber_g, null);
+  assert.deepEqual(r.units, yogurt().units, 'same unit: other units unchanged');
+});
+
+test('4 floret with 14 calories and 0.96 g protein becomes 10 floret with 35 calories and 2.4 g protein', () => {
+  const r = L.rescaleFood(broccoli({ nutrients: L.cleanNutrients({ protein_g: 0.96 }) }), 10, 'floret');
+  assert.deepEqual([r.base_qty, r.calories, r.nutrients.protein_g], [10, 35, 2.4]);
+});
+
+test('switching the main unit from floret to g (10 g = 1 floret) keeps calories right in both units', () => {
+  const old = brocG(), r = L.rescaleFood(old, 100, 'g'), f = asFood(old, r);
+  assert.deepEqual([r.base_qty, r.base_unit, r.calories, r.nutrients.protein_g], [100, 'g', 35, 2.4]);
+  assert.deepEqual(r.units, [{ unit: 'floret', factor: 10, qty: 1, base: 10 }, { unit: 'cup', factor: 30 }, { unit: 'piece', factor: 10, renamed_to: 'floret' }]);
+  for (const [q, u] of [[4, 'floret'], [20, 'g'], [1, 'cup'], [2, 'piece']]) {
+    assert.equal(L.scaleFood(f, q, u).calories, L.scaleFood(old, q, u).calories, q + ' ' + u);
+  }
+  // Without typed amounts, the old main unit's factor is 1 / factor.
+  const plain = broccoli({ units: [{ unit: 'g', factor: 0.04 }] }), p = L.rescaleFood(plain, 100, 'g');
+  assert.deepEqual(p.units, [{ unit: 'floret', factor: 25 }]);
+});
+
+test('rescaling there and back returns the original values', () => {
+  const y = yogurt(), y2 = asFood(y, L.rescaleFood(y, 175, 'g')), back = asFood(y2, L.rescaleFood(y, 255, 'g'));
+  assert.deepEqual(back, y);
+  const b = brocG(), b2 = asFood(b, L.rescaleFood(b, 100, 'g')), b3 = asFood(b2, L.rescaleFood(b, 4, 'floret'));
+  assert.deepEqual([b3.base_qty, b3.base_unit, b3.calories, b3.nutrients, b3.units], [b.base_qty, b.base_unit, b.calories, b.nutrients, b.units]);
+  // Rescaling the saved, rescaled food back is exact too: float noise is removed (tidy).
+  for (let q = 1; q < 600; q += 7.3) {
+    const r = asFood(y, L.rescaleFood(y, q, 'g')), b = asFood(r, L.rescaleFood(r, 255, 'g'));
+    assert.deepEqual([b.calories, b.nutrients], [y.calories, y.nutrients], 'via ' + q + ' g');
+  }
+  const b4 = asFood(b2, L.rescaleFood(b2, 4, 'floret'));
+  assert.deepEqual([b4.calories, b4.units], [b.calories, b.units]);
+});
+
+test('rescale: entries, combos, baskets and recipes keep the same calories', () => {
+  const old = brocG(), now = asFood(old, L.rescaleFood(old, 100, 'g'));
+  const rice = L.makeFood('rice', { name: 'rice', base_qty: 1, base_unit: 'cup', calories: 200 }, T0);
+  const rec = Object.assign(L.makeFood('stir', { name: 'stir fry' }, T0), { recipe: { servings: 2, items: [{ food_id: 'b', qty: 8, unit: 'floret' }, { food_id: 'b', qty: 50, unit: 'g' }, { food_id: 'rice', qty: 1, unit: 'cup' }] } });
+  const before = L.recipeTotals(rec.recipe, byId([old, rice])), after = L.recipeTotals(rec.recipe, byId([now, rice]));
+  assert.deepEqual([after.calories, after.nutrients], [before.calories, before.nutrients]);
+  const basket = { date: '2026-12-17', slot: 'dinner', items: [{ key: 'k', food_id: 'b', qty: 6, unit: 'floret' }, { key: 'k2', food_id: 'b', qty: 30, unit: 'g' }] };
+  const cal = (food) => L.basketLines(basket, byId([food])).map((l) => l.scaled.calories);
+  assert.deepEqual(cal(now), cal(old));
+});
+
+test('the box starts with the most often logged amount, not the latest or largest', () => {
+  const y = yogurt(), es = [];
+  ['2026-12-01', '2026-12-02', '2026-12-03'].forEach((d, i) => es.push(entry('a' + i, y, 175, 'g', d)));
+  es.push(entry('b1', y, 300, 'g', '2026-12-04'), entry('c1', y, 1, 'cup', '2026-12-05'), entry('c2', y, 1, 'cup', '2026-12-06'));
+  assert.deepEqual(L.usualAmount(es, y), { qty: 175, unit: 'g' });
+  es.push(entry('c3', y, 1, 'cup', '2026-11-01'));
+  assert.deepEqual(L.usualAmount(es, y), { qty: 1, unit: 'cup' }, 'a tie goes to the most recent');
+  assert.equal(L.usualAmount([], y), null, 'never logged');
+  const gone = Object.assign({}, y, { units: [] });
+  assert.equal(L.usualAmount(es.filter((e) => e.unit === 'cup'), gone), null, 'that unit no longer exists');
+  const renamed = Object.assign({}, y, { units: [{ unit: 'mug', factor: 255 }, { unit: 'cup', factor: 255, renamed_to: 'mug' }] });
+  assert.deepEqual(L.usualAmount(es, renamed), { qty: 1, unit: 'mug' }, 'shown under its current name');
+});
+
 run();

@@ -90,9 +90,14 @@
   function sameCal(a, b) { return isNum(a) && isNum(b) && a > 0 && b > 0 && Math.abs(a - b) <= 0.01 * Math.max(a, b); }
   function round3(v) { return Math.round(v * 1000) / 1000; }
   function round6(v) { return Math.round(v * 1e6) / 1e6; }
-  // 12 significant figures: full precision for nutrition, and it undoes the float noise of a
-  // multiply and divide, so rescaling there and back returns the original numbers.
-  function sig12(v) { return isNum(v) && v !== 0 ? Number(v.toPrecision(12)) : v; }
+  // Removes float noise: snaps to 12 significant figures only when that changes the value by
+  // float-noise amounts (110.25000000000001 -> 110.25); anything else keeps full precision. So a
+  // multiply then divide (rescaling there and back) returns the original numbers.
+  function tidy(v) {
+    if (!isNum(v) || v === 0) return v;
+    var r = Number(v.toPrecision(12));
+    return Math.abs(r - v) <= 1e-13 * Math.abs(v) ? r : v;
+  }
 
   // True when a unit carries typed amounts that agree with its factor.
   function hasPair(u) {
@@ -104,7 +109,7 @@
   function unitPair(u) {
     if (hasPair(u)) return { qty: u.qty, base: u.base };
     if (!u || !isNum(u.factor) || !(u.factor > 0)) return { qty: 1, base: null };
-    return u.factor >= 1 ? { qty: 1, base: u.factor } : { qty: sig12(1 / u.factor), base: 1 };
+    return u.factor >= 1 ? { qty: 1, base: u.factor } : { qty: tidy(1 / u.factor), base: 1 };
   }
   // A visible unit from typed amounts: factor = base / qty, unrounded.
   function unitFromPair(unit, qty, base) { return { unit: unit, factor: base / qty, qty: qty, base: base }; }
@@ -117,8 +122,8 @@
   // A visible unit whose factor is multiplied by k (the main unit changed). Typed amounts follow:
   // the unit amount stays and the main amount is converted.
   function convertUnit(u, k) {
-    if (hasPair(u)) { var b = sig12(u.base * k); return { unit: u.unit, factor: b / u.qty, qty: u.qty, base: b }; }
-    return { unit: u.unit, factor: sig12(u.factor * k) };
+    if (hasPair(u)) { var b = tidy(u.base * k); return unitFromPair(u.unit, u.qty, b); }
+    return { unit: u.unit, factor: tidy(u.factor * k) };
   }
 
   // Tidy a food's units: visible units first (no duplicates, not the base unit), then hidden ones.
@@ -281,6 +286,52 @@
       qs.forEach(function (q) { q.food = f; ask.push(q); });
     });
     return { fixed: fixed, ask: ask };
+  }
+
+  /* ---------- rescale: the same food shown per a different amount ----------
+     The amount and unit logged most often for a food (ties: the most recent), as
+     { qty, unit } with the unit's current name; null if never logged or that unit is gone. */
+  function usualAmount(entries, food) {
+    var by = {}, best = null;
+    function later(a, b) { return a.log_date > b.log_date || (a.log_date === b.log_date && byCreated(a, b) > 0); }
+    entries.forEach(function (e) {
+      if (e.deleted_at || e.food_id !== food.id || !(e.qty > 0)) return;
+      var u = currentUnit(food, e.unit), k = e.qty + '|' + u;
+      var s = by[k] || (by[k] = { qty: e.qty, unit: u, n: 0, last: e });
+      s.n++;
+      if (later(e, s.last)) s.last = e;
+    });
+    Object.keys(by).forEach(function (k) {
+      var s = by[k];
+      if (!best || s.n > best.n || (s.n === best.n && later(s.last, best.last))) best = s;
+    });
+    return best && unitFactor(food, best.unit) !== null ? { qty: best.qty, unit: best.unit } : null;
+  }
+  /* The food per qty × unit, with the same nutrition per gram: { base_qty, base_unit, calories,
+     nutrients, units }, or null if the unit is unknown or an amount isn't above 0. Amount,
+     calories and every nutrient change by the same ratio; blanks stay blank. A different unit
+     becomes the main unit: the old main unit is kept as an other unit, and every other unit's
+     factor (hidden ones too) is converted, typed amounts with it. Full precision; float noise removed (tidy). */
+  function rescaleFood(food, qty, unit) {
+    var f = unitFactor(food, unit);
+    if (f === null || !(qty > 0) || !(food.base_qty > 0)) return null;
+    function scale(v) { return isNum(v) ? tidy(v * qty * f / food.base_qty) : null; }
+    var nutrients = {};
+    NUTRIENT_KEYS.forEach(function (k) { nutrients[k] = scale((food.nutrients || {})[k]); });
+    var out = { base_qty: qty, base_unit: unit, calories: scale(food.calories), nutrients: nutrients };
+    if (unit === food.base_unit) { out.units = (food.units || []).map(function (u) { return Object.assign({}, u); }); return out; }
+    var nu = (food.units || []).filter(function (u) { return u && u.unit === unit && !u.renamed_to; })[0];
+    var oldMain = nu && hasPair(nu) ? unitFromPair(food.base_unit, nu.base, nu.qty) : { unit: food.base_unit, factor: tidy(1 / f) };
+    var units = [];
+    (food.units || []).forEach(function (u) {
+      if (!u || !u.unit) return;
+      if (u === nu) { units.push(oldMain); return; }
+      if (u.renamed_to) { units.push({ unit: u.unit, factor: isNum(u.factor) ? tidy(u.factor / f) : u.factor, renamed_to: u.renamed_to }); return; }
+      units.push(hasPair(u) ? unitFromPair(u.unit, u.qty, tidy(u.base / f)) : { unit: u.unit, factor: tidy(u.factor / f) });
+    });
+    if (!nu) units.unshift(oldMain);
+    out.units = normalizeUnits(unit, units);
+    return out;
   }
 
   // Calories and nutrients for qty × unit of a food. Unknown nutrients stay null.
@@ -969,7 +1020,7 @@
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
     unitFactor: unitFactor, scaleFood: scaleFood, currentUnit: currentUnit, displayUnit: currentUnit, calPerUnit: calPerUnit, sameCal: sameCal,
-    normalizeUnits: normalizeUnits, unitPair: unitPair, unitFromPair: unitFromPair, hasPair: hasPair, sig12: sig12, unitUses: unitUses, planUnits: planUnits, answerUnit: answerUnit, unitRepairs: unitRepairs, entryName: entryName, sumNutrition: sumNutrition,
+    normalizeUnits: normalizeUnits, unitPair: unitPair, usualAmount: usualAmount, rescaleFood: rescaleFood, unitFromPair: unitFromPair, hasPair: hasPair, tidy: tidy, unitUses: unitUses, planUnits: planUnits, answerUnit: answerUnit, unitRepairs: unitRepairs, entryName: entryName, sumNutrition: sumNutrition,
     localDateISO: localDateISO, parseISODate: parseISODate, addDays: addDays, dayLabel: dayLabel, dayParts: dayParts,
     fmtCal: fmtCal, fmtQty: fmtQty,
     COLUMNS: COLUMNS, TABLES: TABLES, toServerRow: toServerRow, makeFood: makeFood, makeEntry: makeEntry,

@@ -721,4 +721,189 @@ test('unit question uses the same two-amount layout: 20 floret = 1 head', async 
   assert.deepEqual(f.units, [{ unit: 'floret', factor: 0.05, qty: 20, base: 1 }]);
 });
 
+/* ---------- Rescale and the amount question (misc/screens.md) ---------- */
+async function yogurtHistory(L, store) {
+  const today = L.localDateISO();
+  const yog = L.makeFood('f-yog', { name: 'Greek yogurt', base_qty: 255, base_unit: 'g', calories: 160.65,
+    nutrients: { protein_g: 10.2, carbs_g: 12.75, fat_g: 4.97 }, units: [{ unit: 'cup', factor: 255 }] });
+  const es = [];
+  [5, 6, 7].forEach((d, i) => es.push(L.makeEntry('y' + i, yog, 175, 'g', L.addDays(today, -d), 'breakfast', '2026-01-01T00:00:0' + i + 'Z')));
+  es.push(L.makeEntry('y8', yog, 300, 'g', L.addDays(today, -2), 'breakfast', '2026-01-01T00:00:08Z'));
+  es.push(L.makeEntry('y9', yog, 255, 'g', L.addDays(today, -1), 'breakfast', '2026-01-01T00:00:09Z'));
+  await store.putLocal('foods', [yog]);
+  await store.putLocal('entries', es);
+}
+const nut = (t, k) => t.$('#ff-n-' + k).value;
+
+test('rescale yogurt 255 g to 175 g: starts at the usual amount, previews, applies to the form, saves on Save only', async () => {
+  const t = await boot(yogurtHistory);
+  const h = smokeHelpers(t), before = JSON.stringify(await t.entries()), orig = await h.food('f-yog');
+  await t.click(t.$('.tab[data-tab="foods"]'));
+  await t.click(t.$('[data-action="food-open"][data-id="f-yog"]'));
+  assert.ok(t.$('#rs-box').hidden);
+  await t.click(t.$('#rs-link'));
+  assert.ok(!t.$('#rs-box').hidden && t.$('#rs-link').hidden, 'the box opens in the page and the link hides');
+  assert.equal(t.$('#rs-qty').value, '175', 'most often logged, not the latest (255) or largest (300)');
+  assert.equal(t.$('#rs-unit').tagName, 'SELECT', 'a dropdown: the food has other units');
+  assert.equal(t.$('#rs-unit').value, 'g');
+  assert.equal(t.$('#rs-preview').textContent, '255 g · 161 cal → 175 g · 110 cal');
+  await t.input(t.$('#rs-qty'), '0');
+  assert.equal(t.$('#rs-preview').textContent, 'Enter an amount above 0');
+  assert.equal(t.$('#rs-apply').disabled, true);
+  await t.input(t.$('#rs-qty'), '');
+  assert.equal(t.$('#rs-apply').disabled, true);
+  await t.input(t.$('#rs-qty'), '175');
+  await t.click(t.$('#rs-apply'));
+  assert.ok(t.$('#rs-box').hidden && !t.$('#rs-link').hidden);
+  assert.deepEqual([t.$('#ff-qty').value, t.$('#ff-unit').value, t.$('#ff-cal').value, nut(t, 'protein_g'), nut(t, 'carbs_g'), nut(t, 'fat_g'), nut(t, 'fiber_g')],
+    ['175', 'g', '110.25', '7', '8.75', '3.41', ''], 'shown to 2 decimals; blanks stay blank');
+  assert.deepEqual(await h.food('f-yog'), orig, 'nothing saved yet');
+  // There and back in the same visit returns the original values exactly.
+  await t.click(t.$('#rs-link'));
+  await t.input(t.$('#rs-qty'), '255');
+  assert.equal(t.$('#rs-preview').textContent, '175 g · 110 cal → 255 g · 161 cal');
+  await t.click(t.$('#rs-apply'));
+  await h.submit('food-form');
+  assert.ok(!t.$('#ask-layer'), 'no amount question after Rescale');
+  const back = await h.food('f-yog');
+  assert.deepEqual([back.base_qty, back.calories, back.nutrients, back.units], [orig.base_qty, orig.calories, orig.nutrients, orig.units]);
+  // Now save at 175 g.
+  await t.click(t.$('[data-action="food-open"][data-id="f-yog"]'));
+  await t.click(t.$('#rs-link'));
+  await t.click(t.$('#rs-apply'));
+  await h.submit('food-form');
+  const f = await h.food('f-yog');
+  assert.deepEqual([f.base_qty, f.base_unit, f.calories, f.nutrients.protein_g, f.nutrients.carbs_g, f.nutrients.fiber_g], [175, 'g', 110.25, 7, 8.75, null]);
+  assert.ok(Math.abs(f.nutrients.fat_g - 4.97 * 175 / 255) < 1e-9, 'full precision saved, not 3.41');
+  assert.match(t.$('[data-action="food-open"][data-id="f-yog"]').textContent, /175 g/, 'the Foods list shows the new serving size');
+  assert.equal(JSON.stringify(await t.entries()), before, 'no entry changed');
+  // A later visit: back to 255 g is within float noise of the original.
+  await t.click(t.$('[data-action="food-open"][data-id="f-yog"]'));
+  await t.click(t.$('#rs-link'));
+  await t.input(t.$('#rs-qty'), '255');
+  await t.click(t.$('#rs-apply'));
+  await h.submit('food-form');
+  const g = await h.food('f-yog');
+  assert.deepEqual([g.base_qty, g.calories, g.nutrients.protein_g, g.nutrients.carbs_g, g.nutrients.fat_g], [255, 160.65, 10.2, 12.75, 4.97]);
+  // The basket still starts with the last amount logged.
+  await t.click(t.$('.tab[data-tab="day"]'));
+  await t.click(t.$('[data-action="add-open"][data-slot="breakfast"]'));
+  await t.click(t.$('#add-list [data-id="f-yog"]'));
+  await t.click(t.$('[data-action="basket-open"]'));
+  assert.equal(t.$('[data-bk-qty]').value, '255');
+});
+
+test('rescale: Cancel and closing without saving change nothing; unedited fields keep full precision', async () => {
+  const t = await boot(async (L, store) => {
+    await yogurtHistory(L, store);
+    await store.putLocal('foods', [L.makeFood('f-pb', { name: 'Peanut butter', base_qty: 2, base_unit: 'tbsp', calories: 190, nutrients: { protein_g: 7.333333 } })]);
+  });
+  const h = smokeHelpers(t), orig = await h.food('f-yog');
+  await t.click(t.$('.tab[data-tab="foods"]'));
+  await t.click(t.$('[data-action="food-open"][data-id="f-yog"]'));
+  await t.click(t.$('#rs-link'));
+  await t.input(t.$('#rs-qty'), '100');
+  await t.click(t.$('[data-action="rs-cancel"]'));
+  assert.ok(t.$('#rs-box').hidden);
+  assert.deepEqual([t.$('#ff-qty').value, t.$('#ff-cal').value], ['255', '160.65']);
+  await t.click(t.$('#rs-link'));
+  await t.click(t.$('#rs-apply'));
+  await t.click(t.$('.screen-head [data-action="sheet-close"]'));
+  assert.deepEqual(await h.food('f-yog'), orig);
+  // One unit only: plain text; a rounded field saved unedited keeps its stored value.
+  await t.click(t.$('[data-action="food-open"][data-id="f-pb"]'));
+  assert.equal(nut(t, 'protein_g'), '7.33');
+  await t.click(t.$('#rs-link'));
+  assert.ok(!t.$('#rs-unit') && t.$('#rs-unit-text').textContent === 'tbsp');
+  await t.click(t.$('[data-action="rs-cancel"]'));
+  await t.input(t.$('#ff-name'), 'Peanut butter, crunchy');
+  await h.submit('food-form');
+  assert.equal((await h.food('f-pb')).nutrients.protein_g, 7.333333);
+  // Not for new foods or recipes
+  await t.click(t.$('[data-action="food-new"]')); await t.click(t.$('[data-action="new-food"]'));
+  assert.ok(!t.$('#rs-link'));
+});
+
+test('rescale broccoli from 4 floret to 100 g (10 g = 1 floret): the old main unit is kept, no unit question, calories stay right', async () => {
+  const t = await boot(async (L, store) => {
+    await brocHistory(L, store, { nutrients: L.cleanNutrients({ protein_g: 0.96 }), units: [{ unit: 'g', factor: 0.1, qty: 10, base: 1 }, { unit: 'piece', factor: 1, renamed_to: 'floret' }] });
+    const today = L.localDateISO();
+    const stir = Object.assign(L.makeFood('f-stir', { name: 'Stir fry', base_qty: 1, base_unit: 'serving', calories: 0 }), { recipe: { servings: 2, items: [{ food_id: 'f-broc', qty: 8, unit: 'floret' }, { food_id: 'f-broc', qty: 40, unit: 'piece' }, { food_id: 'f-rice', qty: 1, unit: 'cup' }] } });
+    const foods = await store.all('foods');
+    await store.putLocal('foods', [L.recipeFood(stir, stir.recipe, Object.fromEntries(foods.map((f) => [f.id, f])))]);
+    await store.putLocal('combos', [L.makeCombo('c1', 'Broccoli and rice', [{ food_id: 'f-broc', qty: 6, unit: 'floret' }, { food_id: 'f-rice', qty: 1, unit: 'cup' }])]);
+    await store.setMeta('basket', { date: today, slot: 'dinner', items: [{ key: 'k1', food_id: 'f-broc', qty: 30, unit: 'g' }] });
+  });
+  const h = smokeHelpers(t), L = t.L, before = JSON.stringify(await t.entries());
+  const stirBefore = await h.food('f-stir');
+  const combo = (await t.w.__store.all('combos'))[0], comboBefore = JSON.stringify(combo);
+  const cal = (f) => [[4, 'floret'], [30, 'g'], [6, 'floret'], [2, 'piece']].map(([q, u]) => L.scaleFood(f, q, u).calories);
+  const calBefore = cal(await h.food('f-broc'));
+  await t.click(t.$('.tab[data-tab="foods"]'));
+  await t.click(t.$('[data-action="food-open"][data-id="f-broc"]'));
+  await t.click(t.$('#rs-link'));
+  assert.deepEqual([t.$('#rs-qty').value, t.$('#rs-unit').value], ['4', 'floret']);
+  await t.input(t.$('#rs-unit'), 'g', 'change');
+  await t.input(t.$('#rs-qty'), '100');
+  assert.equal(t.$('#rs-preview').textContent, '4 floret · 14 cal → 100 g · 35 cal');
+  await t.click(t.$('#rs-apply'));
+  assert.deepEqual([t.$('#ff-qty').value, t.$('#ff-unit').value, t.$('#ff-cal').value, nut(t, 'protein_g')], ['100', 'g', '35', '2.4']);
+  const rows = t.$$('#ff-units .ff-unit-row').map((r) => [r.querySelector('.u-qty').value, r.querySelector('.u-name').value, r.querySelector('.u-bqty').value, r.querySelector('.u-base').textContent]);
+  assert.deepEqual(rows, [['1', 'floret', '10', 'g']]);
+  await h.submit('food-form');
+  assert.ok(!t.$('#ask-layer'), 'the conversion is exact: no unit question');
+  const f = await h.food('f-broc');
+  assert.deepEqual([f.base_qty, f.base_unit, f.calories, f.nutrients.protein_g], [100, 'g', 35, 2.4]);
+  assert.deepEqual(f.units, [{ unit: 'floret', factor: 10, qty: 1, base: 10 }, { unit: 'piece', factor: 10, renamed_to: 'floret' }]);
+  assert.deepEqual(cal(f), calBefore, 'the same calories in every unit');
+  assert.equal(JSON.stringify(await t.entries()), before, 'entries unchanged');
+  assert.equal(JSON.stringify((await t.w.__store.all('combos'))[0]), comboBefore, 'combo unchanged');
+  const stir = await h.food('f-stir');
+  assert.deepEqual([stir.calories, stir.nutrients], [stirBefore.calories, stirBefore.nutrients], 'recipe totals unchanged');
+  await t.click(t.$('#basket-btn'));
+  assert.deepEqual(t.$$('#bk-list .k').map((k) => k.textContent), ['11'], 'the basket item (30 g) still 10.5 cal');
+});
+
+test('amount typed over with no nutrient edits asks; Adjust scales nutrients (and calories if not edited)', async () => {
+  const t = await boot(async (L, store) => { await brocHistory(L, store, { nutrients: L.cleanNutrients({ protein_g: 0.96, fiber_g: 0 }) }); });
+  const h = smokeHelpers(t);
+  await h.editFood('f-broc', { qty: '10' });
+  assert.ok(t.$('#ask-layer'));
+  assert.equal(t.$('#ask-title').textContent, 'You changed the amount from 4 to 10 floret. Adjust the nutrients to match?');
+  await t.click(t.$('[data-action="mm-adjust"]'));
+  let f = await h.food('f-broc');
+  assert.deepEqual([f.base_qty, f.calories, f.nutrients.protein_g, f.nutrients.fiber_g, f.nutrients.fat_g], [10, 35, 2.4, 0, null]);
+  // Amount and calories changed: still asks; Adjust leaves the typed calories.
+  await h.editFood('f-broc', { qty: '5', cal: '20' });
+  assert.equal(t.$('#ask-title').textContent, 'You changed the amount from 10 to 5 floret. Adjust the nutrients to match?');
+  await t.click(t.$('[data-action="mm-adjust"]'));
+  f = await h.food('f-broc');
+  assert.deepEqual([f.base_qty, f.calories, f.nutrients.protein_g], [5, 20, 1.2]);
+  // Keep as typed
+  await h.editFood('f-broc', { qty: '6' });
+  await t.click(t.$('[data-action="mm-keep"]'));
+  f = await h.food('f-broc');
+  assert.deepEqual([f.base_qty, f.calories, f.nutrients.protein_g], [6, 20, 1.2]);
+  // Tapping outside goes back to the form, unsaved
+  await h.editFood('f-broc', { qty: '7' });
+  await t.click(t.$('#ask-layer'));
+  assert.ok(!t.$('#ask-layer') && t.$('#food-form'));
+  assert.equal((await h.food('f-broc')).base_qty, 6);
+  await t.click(t.$('.screen-head [data-action="sheet-close"]'));
+  // No question when a nutrient was edited too, or when the unit changed (the unit check applies)
+  await h.editFood('f-broc', { qty: '8', 'n-protein_g': '1.5' });
+  assert.ok(!t.$('#ask-layer'));
+  assert.deepEqual([(await h.food('f-broc')).base_qty, (await h.food('f-broc')).nutrients.protein_g], [8, 1.5]);
+  await h.editFood('f-broc', { qty: '9', unit: 'florets' });
+  assert.ok(!t.$('#ask-layer') || !/Adjust the nutrients/.test(t.$('#ask-title').textContent));
+});
+
+test('no amount question when every nutrient is blank or 0', async () => {
+  const t = await boot(async (L, store) => { await brocHistory(L, store, { nutrients: L.cleanNutrients({ fiber_g: 0 }) }); });
+  const h = smokeHelpers(t);
+  await h.editFood('f-broc', { qty: '10' });
+  assert.ok(!t.$('#ask-layer'));
+  assert.equal((await h.food('f-broc')).base_qty, 10);
+});
+
 run().then(() => process.exit(process.exitCode || 0)); // the app keeps a sync timer running

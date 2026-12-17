@@ -332,3 +332,16 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
 .bk-why{margin:10px 14px 0;font-size:13px;color:var(--clay);text-align:center;}
 .unit-note{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-4px 0 12px;padding:8px 10px;border-radius:8px;background:var(--band);font-size:13px;color:var(--ink-soft);}
 .unit-note .link{padding:4px 6px;font-size:14px;}
+
+/* ---------- Rescale box (food page) ---------- */
+.rs-link{display:block;margin:2px 0 6px -10px;font-size:14px;}
+.rs-link[hidden]{display:none;}
+.rs-box{margin:4px 0 12px;padding:12px;border-radius:10px;background:var(--band);}
+.rs-line{display:flex;align-items:center;gap:8px;font-size:15px;}
+.rs-line label{white-space:nowrap;}
+.rs-line input{flex:none;width:76px;height:36px;text-align:right;}
+.rs-line select{flex:1 1 60px;min-width:0;max-width:150px;height:36px;}
+.rs-unit{font-size:15px;}
+.rs-preview{margin:10px 0 4px;font-size:14px;color:var(--ink-soft);font-variant-numeric:tabular-nums;}
+.rs-preview.err{color:var(--clay);}
+.rs-box .form-actions{margin-top:6px;}
