@@ -280,3 +280,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
 .rf-nut small{display:block;font-size:11px;color:var(--mustard);}
 .rf-empty{padding:16px;}
 .searchbar.picking{padding-right:14px;}
+.combo-rows{border-top:1px solid var(--line);margin:8px 0 4px;}
+.combo-rows .bgrid{padding:6px 0;border-bottom:1px solid var(--line);}
+.combo-rows .bgrid .k{padding-right:0;}
+.combo-dirty{display:flex;align-items:center;gap:8px;margin:10px 0 2px;padding:8px 10px;border-radius:8px;background:var(--band);font-size:14px;color:var(--ink-soft);}
+.combo-dirty span{flex:1;}
+.combo-dirty[hidden]{display:none;}

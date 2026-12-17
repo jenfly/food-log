@@ -262,7 +262,7 @@ test('pasting a food that exists offers to update it; bad JSON keeps the text', 
 });
 
 test('stage 6: suggestions, saving combos from Add and the basket, the Combos list', async () => {
-  const { w, $, $$, click } = await boot(async (L, store) => { await usualHistory(L, store); });
+  const { w, $, $$, click, input } = await boot(async (L, store) => { await usualHistory(L, store); });
   const submit = async (id) => { $('#' + id).dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle(); };
   await click($('[data-action="add-open"][data-slot="lunch"]'));
   const sug = $('#add-combos [data-action="add-suggestion"]');
@@ -276,9 +276,13 @@ test('stage 6: suggestions, saving combos from Add and the basket, the Combos li
   await click($('#add-combos [data-action="suggest-save"]'));
   assert.equal($('#cs-name').value, 'Kale salad kit + Falafel');
   $('#cs-name').value = 'Salad lunch';
+  assert.match($('#cs-sub').textContent, /2 foods · 430 cal/);
+  await input($$('[data-cq]')[0], '1');
+  assert.match($('#cs-sub').textContent, /670 cal/, 'amounts are editable before saving');
+  assert.equal($$('[data-ck]')[0].textContent, '480');
   await submit('combo-form');
   let combos = (await w.__store.all('combos')).filter((c) => !c.deleted_at);
-  assert.deepEqual(combos.map((c) => [c.name, c.items.map((i) => [i.food_id, i.qty, i.unit])]), [['Salad lunch', [['f-salad', 0.5, 'bag'], ['f-falafel', 3, 'pieces']]]]);
+  assert.deepEqual(combos.map((c) => [c.name, c.items.map((i) => [i.food_id, i.qty, i.unit])]), [['Salad lunch', [['f-salad', 1, 'bag'], ['f-falafel', 3, 'pieces']]]]);
   assert.ok($('#add-search'), 'back on the Add page');
   assert.ok($('#add-combos [data-action="add-combo"]'), 'saved combo listed');
   assert.ok(!$('#add-combos [data-action="add-suggestion"]'), 'no longer suggested');
@@ -304,12 +308,25 @@ test('stage 6: suggestions, saving combos from Add and the basket, the Combos li
   assert.equal($('#food-count').textContent, '1 combo');
   await click($('[data-action="combo-open"]'));
   assert.match($('.sheet').textContent, /Salad lunch.*430.*2 foods/s);
+  assert.ok($('#combo-dirty').hidden);
+  await input($$('[data-cq]')[1], '6');
+  assert.equal($('#combo-total').textContent, '620');
+  assert.ok(!$('#combo-dirty').hidden, 'Save changes shows after an edit');
+  await click($('[data-action="combo-reset"]'));
+  assert.equal($('#combo-total').textContent, '430', 'Undo puts the saved amounts back');
+  await input($$('[data-cq]')[1], '6');
+  await click($('[data-action="combo-save-amounts"]'));
+  combos = (await w.__store.all('combos')).filter((c) => !c.deleted_at);
+  assert.deepEqual(combos[0].items.map((i) => i.qty), [0.5, 6]);
+  assert.ok($('#combo-dirty').hidden);
+  await input($$('[data-cq]')[0], '2');
   await click($('[data-action="combo-rename"]'));
   $('#cs-name').value = 'Lunch salad';
   await submit('combo-form');
   assert.match($('.sheet h2').textContent, /Lunch salad/);
+  assert.equal($$('[data-cq]')[0].value, '2', 'unsaved edits survive a rename');
   await click($('[data-action="combo-basket"]'));
-  assert.equal($$('[data-bk-qty]').length, 4);
+  assert.deepEqual($$('[data-bk-qty]').map((i) => i.value), ['0.5', '3', '2', '6'], 'adds the amounts shown');
   await click($('.screen-head [data-action="sheet-close"]'));
   await click($('[data-action="combo-open"]'));
   await click($('[data-action="combo-delete"]'));
