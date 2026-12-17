@@ -34,7 +34,7 @@ One JSON block describes one food, whether it came from a Track screenshot or a 
 
 - Accept the JSON with or without the surrounding code fence.
 - Require `v`, `name`, `serving_qty`, `serving_unit` and `calories`. If one is missing, leave it blank in the form and block saving until it’s filled in. If the text isn’t valid JSON, say so and keep it.
-- Turn `alt_qty` and `alt_unit` into a `foods.units` entry with `factor = serving_qty / alt_qty`.
+- Turn `alt_qty` and `alt_unit` into a `foods.units` entry with `factor = serving_qty / alt_qty`, `qty = alt_qty` and `base = serving_qty`, so 3 crackers = 20 g shows that way on the form.
 - Fill an editable form, showing `notes` if present. Save only when the form is confirmed.
 - If a food with the same name and brand exists, offer to update it instead of adding a second one.
 

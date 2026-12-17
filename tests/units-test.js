@@ -18,7 +18,7 @@ function plan(old, draft, uses, answers) {
   return r;
 }
 function draftOf(food, patch) {
-  const visible = (food.units || []).filter((u) => !u.renamed_to).map((u) => ({ unit: u.unit, factor: u.factor, orig: u.unit }));
+  const visible = (food.units || []).filter((u) => !u.renamed_to).map((u) => Object.assign({}, u, { orig: u.unit })); // rows keep their typed amounts
   return Object.assign({ name: food.name, brand: food.brand, base_qty: food.base_qty, base_unit: food.base_unit, calories: food.calories, nutrients: food.nutrients, units: visible }, patch || {});
 }
 
@@ -285,6 +285,38 @@ test('combos using the old unit still work', () => {
   const combo = L.makeCombo('c1', 'Dinner', [{ food_id: 'b', qty: 8, unit: 'floret' }]);
   const food = plan(orig, draftOf(orig, { base_unit: 'florets' }), L.unitUses('b', data({ combos: [combo] }))).food;
   assert.equal(L.scaleFood(food, 8, combo.items[0].unit).calories, 28);
+});
+
+/* ---------- Other units typed both ways: "10 g = 1 floret" ---------- */
+test('10 g = 1 floret saves a factor of 0.1, and 20 g has the same calories as 2 florets', () => {
+  const old = broccoli();
+  const r = plan(old, draftOf(old, { units: [L.unitFromPair('g', 10, 1)] }));
+  assert.deepEqual(r.food.units, [{ unit: 'g', factor: 0.1, qty: 10, base: 1 }]);
+  assert.equal(L.scaleFood(r.food, 20, 'g').calories, L.scaleFood(r.food, 2, 'floret').calories);
+  assert.equal(L.scaleFood(r.food, 20, 'g').calories, 7);
+});
+
+test('30 g = 2 tbsp reads the same after saving; older units get a readable pair', () => {
+  const f = L.makeFood('pb', { name: 'peanut butter', base_qty: 2, base_unit: 'tbsp', calories: 190, units: [L.unitFromPair('g', 30, 2)] }, T0);
+  const saved = JSON.parse(JSON.stringify(f)); // as stored and synced
+  assert.deepEqual(L.unitPair(saved.units[0]), { qty: 30, base: 2 });
+  assert.deepEqual(L.unitPair({ unit: 'g', factor: 0.1 }), { qty: 10, base: 1 }, 'factor 0.1 shows as 10 = 1');
+  assert.deepEqual(L.unitPair({ unit: 'cup', factor: 55 }), { qty: 1, base: 55 }, 'factor of 1 or more shows as 1 = factor');
+  assert.deepEqual(L.unitPair({ unit: 'g', factor: 0.1, qty: 3, base: 7 }), { qty: 10, base: 1 }, 'amounts that disagree with the factor are ignored');
+});
+
+test('a row saved unedited keeps its factor; hidden renamed units survive; typed amounts follow a main-unit change', () => {
+  const old = broccoli({ units: [{ unit: 'stalk', factor: 0.667 }, { unit: 'g', factor: 0.1, qty: 10, base: 1 }, { unit: 'piece', factor: 1, renamed_to: 'floret' }] });
+  const r = plan(old, draftOf(old, { name: 'Broccoli' }));
+  assert.deepEqual(r.food.units, old.units);
+  // Main unit floret -> head, answered 1 floret = 0.05 head: other units convert, qty stays.
+  const used = { floret: { entries: 1, combos: 0, recipes: 0, basket: 0, last: null } };
+  const r2 = plan(old, draftOf(old, { base_unit: 'head', base_qty: 0.2, calories: 14 }), used, { floret: { factor: 0.05, qty: 20, base: 1 } });
+  const g = r2.food.units.find((u) => u.unit === 'g');
+  assert.deepEqual([g.qty, g.base], [10, 0.05]);
+  assert.ok(Math.abs(g.factor - 0.005) < 1e-15);
+  assert.deepEqual(r2.food.units.find((u) => u.unit === 'floret'), { unit: 'floret', factor: 0.05, qty: 20, base: 1 });
+  assert.ok(r2.food.units.some((u) => u.unit === 'piece' && u.renamed_to === 'floret'), 'hidden unit kept');
 });
 
 run();

@@ -202,7 +202,7 @@ test('parsePasteFood reads the pizza example, fenced or not', () => {
 test('parsePasteFood: alt units, blanks for missing fields, bad JSON, several foods', () => {
   const r = L.parsePasteFood(JSON.stringify({ v: 1, name: 'Rice crackers', brand: null, serving_qty: 20, serving_unit: 'g',
     alt_qty: 3, alt_unit: 'crackers', calories: null, fat_g: '1.5', source: 'label_photo', notes: 'Check the fat' }));
-  assert.deepEqual(r.food.units, [{ unit: 'crackers', factor: 6.666667 }]);
+  assert.deepEqual(r.food.units, [{ unit: 'crackers', factor: 20 / 3, qty: 3, base: 20 }], '3 crackers = 20 g, as pasted');
   assert.deepEqual(r.missing, ['calories']);
   assert.equal(r.food.calories, null);
   assert.equal(r.food.nutrients.fat_g, 1.5);

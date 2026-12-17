@@ -246,12 +246,12 @@ test('pasting a food that exists offers to update it; bad JSON keeps the text', 
   assert.match($('#ff-notice').textContent, /Two columns/);
   assert.match($('#ff-notice').textContent, /You already have Falafel/);
   assert.equal($('#ff-units .u-name').value, 'g');
-  assert.equal($('#ff-units .u-factor').value, '0.05');
+  assert.deepEqual([$('#ff-units .u-qty').value, $('#ff-units .u-bqty').value, $('#ff-units .u-base').textContent], ['60', '3', 'pieces'], '60 g = 3 pieces, as pasted');
   await click($('[data-action="ff-update-existing"]'));
   await click($('.screen-foot [type="submit"]'));
   const falafels = (await w.__store.all('foods')).filter((f) => /falafel/i.test(f.name));
   assert.equal(falafels.length, 1, 'updated, not added');
-  assert.deepEqual([falafels[0].id, falafels[0].calories, falafels[0].nutrients.protein_g, falafels[0].units], ['f-falafel', 200, 8, [{ unit: 'g', factor: 0.05 }]]);
+  assert.deepEqual([falafels[0].id, falafels[0].calories, falafels[0].nutrients.protein_g, falafels[0].units], ['f-falafel', 200, 8, [{ unit: 'g', factor: 0.05, qty: 60, base: 3 }]]);
   // A manual food with the same name is stopped once, then added on "Add another"
   await click($('[data-action="food-new"]')); await click($('[data-action="new-food"]'));
   await input($('#ff-name'), 'Banana'); await input($('#ff-qty'), '1'); await input($('#ff-unit'), 'small'); await input($('#ff-cal'), '90');
@@ -400,7 +400,7 @@ test('recipes: build from ingredients, per-serving totals, recalculated when a f
   foods = await w.__store.all('foods');
   const ck = foods.find((f) => f.id === 'f-cookie');
   assert.deepEqual([ck.recipe.servings, ck.base_unit, Math.round(ck.calories * 100) / 100], [12, 'serving', 9.17]);
-  assert.deepEqual(ck.units, [{ unit: 'whole recipe', factor: 12 }, { unit: 'large', factor: 24 }]);
+  assert.deepEqual(ck.units, [{ unit: 'whole recipe', factor: 12 }, { unit: 'large', factor: 24, qty: 1, base: 24 }]);
 });
 
 test('food photos: rows show photo or placeholder; add, keep, remove and paste with a photo', async () => {
@@ -613,7 +613,7 @@ test('floret to g asks; Cancel goes back to the form unsaved; the answer convert
   assert.ok(t.$('#ask-diff').checked, 'typing a number picks Different unit');
   await t.click(t.$('[data-action="ask-ok"]'));
   const f = await h.food('f-broc');
-  assert.deepEqual([f.name, f.base_unit, f.units], ['Broccoli', 'g', [{ unit: 'floret', factor: 11 }]]);
+  assert.deepEqual([f.name, f.base_unit, f.units], ['Broccoli', 'g', [{ unit: 'floret', factor: 11, qty: 1, base: 11 }]]);
   await h.copyDinner();
   assert.ok(!t.$('#ask-layer'));
   assert.deepEqual(t.$$('#bk-list .k').map((k) => k.textContent), ['15', '200'], '4 floret = 44 g = 15 cal');
@@ -643,7 +643,7 @@ test('a food edited before this fix with a different unit: asked on copy; the ba
   await t.click(t.$('#bk-list [data-action="unit-fix"]'));
   await t.input(t.$('#ask-x'), '11');
   await t.click(t.$('[data-action="ask-ok"]'));
-  assert.deepEqual((await h.food('f-broc')).units, [{ unit: 'floret', factor: 11 }]);
+  assert.deepEqual((await h.food('f-broc')).units, [{ unit: 'floret', factor: 11, qty: 1, base: 11 }]);
   assert.ok(!/Choose a unit/.test(t.$('#bk-list').textContent));
   assert.equal(t.$('#bk-log').disabled, false);
   assert.equal((await t.entries()).find((e) => e.id === 'b1').calories, 14, 'past calories stay');
@@ -678,6 +678,47 @@ test('an old entry whose unit the food lost can still have its amount edited', a
   await t.click(t.$('[data-action="entry-save"]'));
   const e = (await t.entries()).find((x) => x.id === 'b1');
   assert.deepEqual([e.qty, e.unit, e.calories], [8, 'floret', 28]);
+});
+
+/* ---------- other units typed both ways (misc/screens.md) ---------- */
+test('other units: 10 g = 1 floret; unedited rows keep their factor; hidden units survive; reopen reads the same', async () => {
+  const t = await boot(async (L, store) => {
+    await brocHistory(L, store, { units: [{ unit: 'stalk', factor: 0.667 }, { unit: 'piece', factor: 1, renamed_to: 'floret' }] });
+  });
+  const h = smokeHelpers(t);
+  await t.click(t.$('.tab[data-tab="foods"]'));
+  await t.click(t.$('[data-action="food-open"][data-id="f-broc"]'));
+  const rowVals = () => t.$$('#ff-units .ff-unit-row').map((r) => [r.querySelector('.u-qty').value, r.querySelector('.u-name').value, r.querySelector('.u-bqty').value, r.querySelector('.u-base').textContent]);
+  assert.deepEqual(rowVals(), [['1.5', 'stalk', '1', 'floret']], 'an old factor of 0.667 shows as 1.5 = 1, rounded for display only');
+  await t.click(t.$('[data-action="ff-add-unit"]'));
+  assert.deepEqual(rowVals()[1], ['1', '', '1', 'floret'], 'a new row starts at 1 = 1 with an empty name');
+  assert.equal(t.w.document.activeElement, t.$$('#ff-units .u-name')[1], 'the cursor is in the unit name');
+  const last = () => t.$$('#ff-units .ff-unit-row')[1];
+  await t.input(last().querySelector('.u-name'), 'g');
+  await t.input(last().querySelector('.u-qty'), '0');
+  await h.submit('food-form');
+  assert.match(t.$('#toast').textContent, /Both amounts for g must be above 0/);
+  await t.input(last().querySelector('.u-qty'), '10');
+  await t.click(t.$('[data-action="ff-add-unit"]')); // left empty: skipped
+  await h.submit('food-form');
+  const f = await h.food('f-broc');
+  assert.deepEqual(f.units, [{ unit: 'stalk', factor: 0.667 }, { unit: 'g', factor: 0.1, qty: 10, base: 1 }, { unit: 'piece', factor: 1, renamed_to: 'floret' }]);
+  assert.equal(t.L.scaleFood(f, 20, 'g').calories, t.L.scaleFood(f, 2, 'floret').calories);
+  await t.click(t.$('[data-action="food-open"][data-id="f-broc"]'));
+  assert.deepEqual(rowVals(), [['1.5', 'stalk', '1', 'floret'], ['10', 'g', '1', 'floret']]);
+});
+
+test('unit question uses the same two-amount layout: 20 floret = 1 head', async () => {
+  const t = await boot(async (L, store) => { await brocHistory(L, store); });
+  const h = smokeHelpers(t);
+  await h.editFood('f-broc', { unit: 'head', qty: '1', cal: '70.5' });
+  assert.ok(t.$('#ask-layer'));
+  assert.deepEqual([t.$('#ask-q').value, t.$('#ask-x').value], ['20', '1'], 'a suggestion below 1 (0.05) shows as 20 old = 1 new');
+  await t.input(t.$('#ask-q'), '20');
+  assert.ok(t.$('#ask-diff').checked);
+  await t.click(t.$('[data-action="ask-ok"]'));
+  const f = await h.food('f-broc');
+  assert.deepEqual(f.units, [{ unit: 'floret', factor: 0.05, qty: 20, base: 1 }]);
 });
 
 run().then(() => process.exit(process.exitCode || 0)); // the app keeps a sync timer running

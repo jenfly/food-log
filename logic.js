@@ -50,7 +50,9 @@
   }
 
   /* ---------- amounts ----------
-     `food.units` holds other units as { unit, factor } (1 unit = factor base units). A unit that was
+     `food.units` holds other units as { unit, factor } (1 unit = factor base units), plus the
+     amounts as typed, { qty, base } (qty of the unit = base of the main unit, factor = base / qty),
+     so "30 g = 2 tbsp" reads the same next time. qty and base are for showing only. A unit that was
      renamed or replaced stays on the food as a hidden unit { unit, factor, renamed_to }, so entries,
      combos, recipes and baskets that still use the old name keep working. Hidden units are never
      listed; they show as the name they point to, and take that unit's factor. */
@@ -88,6 +90,36 @@
   function sameCal(a, b) { return isNum(a) && isNum(b) && a > 0 && b > 0 && Math.abs(a - b) <= 0.01 * Math.max(a, b); }
   function round3(v) { return Math.round(v * 1000) / 1000; }
   function round6(v) { return Math.round(v * 1e6) / 1e6; }
+  // 12 significant figures: full precision for nutrition, and it undoes the float noise of a
+  // multiply and divide, so rescaling there and back returns the original numbers.
+  function sig12(v) { return isNum(v) && v !== 0 ? Number(v.toPrecision(12)) : v; }
+
+  // True when a unit carries typed amounts that agree with its factor.
+  function hasPair(u) {
+    return !!u && isNum(u.qty) && u.qty > 0 && isNum(u.base) && u.base > 0 && isNum(u.factor) && u.factor > 0 &&
+      Math.abs(u.base / u.qty - u.factor) <= 1e-9 * u.factor;
+  }
+  // The amounts an other-unit row shows: { qty, base } meaning qty of the unit = base main units.
+  // Units saved without them: 1 unit = factor when the factor is 1 or more, else 1/factor = 1.
+  function unitPair(u) {
+    if (hasPair(u)) return { qty: u.qty, base: u.base };
+    if (!u || !isNum(u.factor) || !(u.factor > 0)) return { qty: 1, base: null };
+    return u.factor >= 1 ? { qty: 1, base: u.factor } : { qty: sig12(1 / u.factor), base: 1 };
+  }
+  // A visible unit from typed amounts: factor = base / qty, unrounded.
+  function unitFromPair(unit, qty, base) { return { unit: unit, factor: base / qty, qty: qty, base: base }; }
+  // A visible unit as stored: name and factor, plus its typed amounts when they agree with the factor.
+  function visibleUnit(u) {
+    var v = { unit: u.unit, factor: u.factor };
+    if (hasPair(u)) { v.qty = u.qty; v.base = u.base; }
+    return v;
+  }
+  // A visible unit whose factor is multiplied by k (the main unit changed). Typed amounts follow:
+  // the unit amount stays and the main amount is converted.
+  function convertUnit(u, k) {
+    if (hasPair(u)) { var b = sig12(u.base * k); return { unit: u.unit, factor: b / u.qty, qty: u.qty, base: b }; }
+    return { unit: u.unit, factor: sig12(u.factor * k) };
+  }
 
   // Tidy a food's units: visible units first (no duplicates, not the base unit), then hidden ones.
   // A hidden unit whose name is visible again is dropped; the rest point at the newest visible
@@ -98,7 +130,7 @@
     (units || []).forEach(function (u) {
       if (!u || !u.unit || u.renamed_to) return;
       if (names[u.unit]) return;
-      names[u.unit] = true; visible.push({ unit: u.unit, factor: u.factor });
+      names[u.unit] = true; visible.push(visibleUnit(u));
     });
     var byName = {};
     (units || []).forEach(function (u) { if (u && u.unit && u.renamed_to && !byName[u.unit]) byName[u.unit] = u; });
@@ -146,7 +178,8 @@
   /* Saving a food whose units changed. `old` is the saved food; `draft` has the new fields, with
      `units` as the visible rows { unit, factor, orig } (orig: the name the row had when the form
      opened). opts.uses comes from unitUses(); opts.answers maps an old unit to { same: true } or
-     { factor: n } (1 old unit = n of the new unit).
+     { factor: n, qty, base } (1 old unit = n of the new unit; qty and base as typed, optional).
+     draft.hidden, when given, replaces the food's hidden units (Rescale converts them).
      Each visible unit the food loses (the main unit changed, or another unit renamed or removed):
        - not used anywhere: dropped;
        - same calories per unit as its replacement: kept as a hidden unit pointing to it;
@@ -157,16 +190,16 @@
   function planUnits(old, draft, opts) {
     opts = opts || {};
     var uses = opts.uses || {}, answers = opts.answers || {};
-    var oldHidden = (old.units || []).filter(function (u) { return u && u.renamed_to; });
+    var oldHidden = draft.hidden || (old.units || []).filter(function (u) { return u && u.renamed_to; });
     var oldFactor = {};
     (old.units || []).forEach(function (u) { if (u && !u.renamed_to) oldFactor[u.unit] = u.factor; });
-    var rows = (draft.units || []).map(function (r) { return { unit: r.unit, factor: r.factor, orig: r.orig || null }; });
+    var rows = (draft.units || []).map(function (r) { return Object.assign(visibleUnit(r), { orig: r.orig || null }); });
     rows.forEach(function (r) { r.edited = !(r.orig && oldFactor.hasOwnProperty(r.orig) && oldFactor[r.orig] === r.factor); });
     var added = [], aliases = [], dropped = {};
     var fields = {};
-    Object.keys(draft).forEach(function (k) { if (k !== 'units') fields[k] = draft[k]; });
+    Object.keys(draft).forEach(function (k) { if (k !== 'units' && k !== 'hidden') fields[k] = draft[k]; });
     function work() {
-      return Object.assign({}, old, fields, { units: rows.map(function (r) { return { unit: r.unit, factor: r.factor }; }).concat(added, oldHidden, aliases) });
+      return Object.assign({}, old, fields, { units: rows.map(visibleUnit).concat(added, oldHidden, aliases) });
     }
     function names() {
       var n = {}; n[draft.base_unit] = true;
@@ -189,8 +222,8 @@
         return null;
       }
       if (a && a.factor > 0) {
-        added.push({ unit: U, factor: round6(a.factor * unitFactor(w, to)) });
-        if (kind === 'main') rows.forEach(function (r) { if (!r.edited) r.factor = round6(r.factor * a.factor); });
+        added.push(answeredUnit(U, a, unitFactor(w, to)));
+        if (kind === 'main') rows.forEach(function (r, i) { if (!r.edited) rows[i] = Object.assign(convertUnit(r, a.factor), { orig: r.orig, edited: false }); });
         return null;
       }
       return q;
@@ -208,15 +241,20 @@
     }
     // Hidden units that only led to a dropped (unused) unit go with it.
     var keepHidden = oldHidden.filter(function (h) { return !dropped[currentUnit(old, h.unit)]; });
-    var units = normalizeUnits(draft.base_unit, rows.map(function (r) { return { unit: r.unit, factor: r.factor }; }).concat(added, keepHidden, aliases));
+    var units = normalizeUnits(draft.base_unit, rows.map(visibleUnit).concat(added, keepHidden, aliases));
     return { food: Object.assign({}, old, fields, { units: units }) };
   }
 
+  // The unit kept from an answer "qty old = base new", where 1 new unit = tf main units.
+  function answeredUnit(U, a, tf) {
+    if (tf === 1 && a.qty > 0 && a.base > 0) return unitFromPair(U, a.qty, a.base);
+    return { unit: U, factor: round6(a.factor * tf) };
+  }
   // Apply an answer to a repair question (from unitRepairs) to a food.
   function answerUnit(food, q, ans) {
     var f = unitFactor(food, q.to);
     if (f === null) return food;
-    var add = ans && ans.same ? { unit: q.from, factor: f, renamed_to: q.to } : { unit: q.from, factor: round6(ans.factor * f) };
+    var add = ans && ans.same ? { unit: q.from, factor: f, renamed_to: q.to } : answeredUnit(q.from, ans, f);
     return Object.assign({}, food, { units: normalizeUnits(food.base_unit, (food.units || []).concat([add])) });
   }
 
@@ -627,7 +665,7 @@
     var nutrients = {};
     NUTRIENT_KEYS.forEach(function (k) { nutrients[k] = toNum(data[k]); });
     var units = [];
-    if (qty > 0 && altQty > 0 && altUnit && altUnit !== unit) units.push({ unit: altUnit, factor: Math.round(qty / altQty * 1e6) / 1e6 });
+    if (qty > 0 && altQty > 0 && altUnit && altUnit !== unit) units.push(unitFromPair(altUnit, altQty, qty));
     var food = {
       name: toText(data.name), brand: toText(data.brand), base_qty: qty > 0 ? qty : null, base_unit: unit,
       calories: toNum(data.calories), nutrients: nutrients, units: units,
@@ -931,7 +969,7 @@
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
     unitFactor: unitFactor, scaleFood: scaleFood, currentUnit: currentUnit, displayUnit: currentUnit, calPerUnit: calPerUnit, sameCal: sameCal,
-    normalizeUnits: normalizeUnits, unitUses: unitUses, planUnits: planUnits, answerUnit: answerUnit, unitRepairs: unitRepairs, entryName: entryName, sumNutrition: sumNutrition,
+    normalizeUnits: normalizeUnits, unitPair: unitPair, unitFromPair: unitFromPair, hasPair: hasPair, sig12: sig12, unitUses: unitUses, planUnits: planUnits, answerUnit: answerUnit, unitRepairs: unitRepairs, entryName: entryName, sumNutrition: sumNutrition,
     localDateISO: localDateISO, parseISODate: parseISODate, addDays: addDays, dayLabel: dayLabel, dayParts: dayParts,
     fmtCal: fmtCal, fmtQty: fmtQty,
     COLUMNS: COLUMNS, TABLES: TABLES, toServerRow: toServerRow, makeFood: makeFood, makeEntry: makeEntry,

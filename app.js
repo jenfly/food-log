@@ -737,7 +737,7 @@
   function openFoodForm(food) {
     var f = food || { name: '', brand: '', base_qty: 1, base_unit: '', calories: '', nutrients: {}, units: [] };
     recipeDraft = null;
-    foodDraft = { id: food ? food.id : '', source: food ? food.source : 'manual', dupOk: false, thumb: food ? L.safeThumb(food.thumb) : null, thumbChanged: false };
+    foodDraft = { id: food ? food.id : '', source: food ? food.source : 'manual', dupOk: false, thumb: food ? L.safeThumb(food.thumb) : null, thumbChanged: false, rows: {} };
     var h = '<div class="screen-head"><button class="ibtn" data-action="sheet-close" aria-label="Close">' + ICON.close + '</button>' +
       '<h2 id="ff-title">' + (food ? 'Edit food' : 'New food') + '</h2></div>' +
       '<form id="food-form" class="screen-body ff" autocomplete="off" novalidate>';
@@ -771,22 +771,63 @@
       '<span></span><button type="submit" form="food-form" class="btn-primary">Save</button></div>';
     showSheet('food', h, 'full');
     // Only visible units are rows; hidden (renamed) units stay on the food when it is saved.
-    renderUnitRows((f.units || []).filter(function (u) { return !u.renamed_to; }).map(function (u) { return { unit: u.unit, factor: u.factor, orig: u.unit }; }));
+    renderUnitRows((f.units || []).filter(function (u) { return !u.renamed_to; }).map(function (u) { return Object.assign({}, u, { orig: u.unit }); }));
     renderPhotoRow();
   }
-  function renderUnitRows(units) {
-    var base = $('ff-unit').value.trim();
-    $('ff-units').innerHTML = units.map(function (u) {
-      return '<div class="ff-unit-row" data-orig="' + esc(u.orig || '') + '"><span>1</span><input type="text" class="u-name" aria-label="Unit" value="' + esc(u.unit) + '">' +
-        '<span>=</span><input type="number" class="u-factor" aria-label="Amount in the main unit" step="any" min="0" inputmode="decimal" value="' + esc(numVal(u.factor)) + '">' +
-        '<span class="u-base">' + esc(base) + '</span>' +
-        '<button type="button" class="ibtn" data-action="ff-remove-unit" aria-label="Remove unit">' + ICON.close + '</button></div>';
-    }).join('');
+  /* Other units: "[qty] [unit] = [base] <main unit>". Amounts show rounded to 2 decimals; each row
+     remembers its saved factor (foodDraft.rows), so a row that isn't edited keeps it exactly. */
+  function shown(v) { return v === null || v === undefined || !isFinite(v) ? '' : String(Math.round(v * 100) / 100); }
+  var rowSeq = 0;
+  function unitRowHTML(u) {
+    var k = 'r' + (++rowSeq), p = u.factor > 0 ? L.unitPair(u) : { qty: u.qty, base: u.base };
+    var row = foodDraft.rows[k] = { q: shown(p.qty), b: shown(p.base), unit: u.factor > 0 ? u : null };
+    return '<div class="ff-unit-row" data-k="' + k + '" data-orig="' + esc(u.orig || '') + '">' +
+      '<input type="number" class="u-qty" aria-label="Amount of this unit" step="any" min="0" inputmode="decimal" value="' + esc(row.q) + '">' +
+      '<input type="text" class="u-name" aria-label="Unit" value="' + esc(u.unit) + '">' +
+      '<span class="u-eq">=</span><input type="number" class="u-bqty" aria-label="Amount in the main unit" step="any" min="0" inputmode="decimal" value="' + esc(row.b) + '">' +
+      '<span class="u-base">' + esc($('ff-unit').value.trim()) + '</span>' +
+      '<button type="button" class="ibtn" data-action="ff-remove-unit" aria-label="Remove unit">' + ICON.close + '</button></div>';
   }
+  function renderUnitRows(units) {
+    foodDraft.rows = {};
+    $('ff-units').innerHTML = units.map(unitRowHTML).join('');
+  }
+  function addUnitRow() {
+    $('ff-units').insertAdjacentHTML('beforeend', unitRowHTML({ unit: '', qty: 1, base: 1 }));
+    var ns = document.querySelectorAll('#ff-units .u-name'); ns[ns.length - 1].focus();
+  }
+  // Each row as { unit, factor, qty, base, orig, q, b } (q and b: the amounts as typed). A row whose
+  // amounts weren't edited keeps its saved unit exactly; an edited one gets factor = base / qty.
   function readUnitRows() {
     return Array.prototype.map.call(document.querySelectorAll('#ff-units .ff-unit-row'), function (r) {
-      return { unit: r.querySelector('.u-name').value.trim(), factor: r.querySelector('.u-factor').value.trim(), orig: r.dataset.orig || '' };
+      var x = foodDraft.rows[r.dataset.k] || {}, q = r.querySelector('.u-qty').value.trim(), b = r.querySelector('.u-bqty').value.trim();
+      var out = { unit: r.querySelector('.u-name').value.trim(), orig: r.dataset.orig || '', q: q, b: b };
+      if (x.unit && q === x.q && b === x.b) {
+        out.factor = x.unit.factor;
+        if (L.hasPair(x.unit)) { out.qty = x.unit.qty; out.base = x.unit.base; }
+      } else {
+        out.qty = parseFloat(q); out.base = parseFloat(b);
+        out.factor = out.qty > 0 && out.base > 0 ? out.base / out.qty : NaN;
+      }
+      return out;
     });
+  }
+  // Checked other units for saving, or { error }. An untouched new row (no name, amounts 1 and 1) is skipped.
+  function checkedUnits(mainUnit) {
+    var units = [], seen = {}, bad = null;
+    readUnitRows().forEach(function (u) {
+      if (!u.unit && (u.q === '' || u.q === '1') && (u.b === '' || u.b === '1')) return;
+      if (!u.unit) bad = bad || 'Each other unit needs a name';
+      else if (!(u.factor > 0)) bad = bad || 'Both amounts for ' + u.unit + ' must be above 0';
+      else if (u.unit === mainUnit || seen[u.unit]) bad = bad || u.unit + ' is listed twice';
+      else {
+        seen[u.unit] = true;
+        var v = { unit: u.unit, factor: u.factor, orig: u.orig };
+        if (u.qty > 0 && u.base > 0) { v.qty = u.qty; v.base = u.base; }
+        units.push(v);
+      }
+    });
+    return bad ? { error: bad } : { units: units };
   }
   function setNotice(html) { $('ff-notice').innerHTML = html; }
   function dupNotice(existing) {
@@ -828,15 +869,9 @@
       nutrients[n.key] = raw === '' ? null : v;
     });
     if (bad) { toast(bad + ' must be a number or blank'); return; }
-    var units = [], seen = {};
-    readUnitRows().forEach(function (u) {
-      if (!u.unit && !u.factor) return;
-      var fct = parseFloat(u.factor);
-      if (!u.unit || !(fct > 0)) bad = bad || 'Each other unit needs a name and an amount';
-      else if (u.unit === unit || seen[u.unit]) bad = bad || u.unit + ' is listed twice';
-      else { seen[u.unit] = true; units.push({ unit: u.unit, factor: fct, orig: u.orig }); }
-    });
-    if (bad) { toast(bad); return; }
+    var cu = checkedUnits(unit);
+    if (cu.error) { toast(cu.error); return; }
+    var units = cu.units;
     var existing = foodDraft.id ? foodById(foodDraft.id) : null;
     if (!existing && !foodDraft.dupOk) {
       var same = L.sameFood(state.foods, name, brand);
@@ -854,7 +889,7 @@
       }
       row = Object.assign(plan.food, { source: foodDraft.source || existing.source });
     } else {
-      fields.units = units.map(function (u) { return { unit: u.unit, factor: u.factor }; });
+      fields.units = units.map(function (u) { var v = Object.assign({}, u); delete v.orig; return v; });
       row = L.makeFood(uuid(), Object.assign(fields, { source: foodDraft.source }));
     }
     var rr = L.refreshRecipes(state.foods.filter(function (x) { return x.id !== row.id; }).concat([row]), row.id);
@@ -1263,14 +1298,19 @@
       : q.kind === 'repair' ? '<b>' + esc(food ? food.name : 'This food') + '</b> no longer has the unit ' + from + '.'
       : 'You changed ' + from + ' to ' + to + '.';
     var same = q.kind === 'removed' ? 'Same as ' + to : q.kind === 'repair' ? 'Same unit, now called ' + to : 'Same unit, new name';
+    // The suggestion shown as "1 old = x new", or "x old = 1 new" when below 1.
+    var sp = q.suggest > 0 ? L.unitPair({ factor: q.suggest }) : { qty: 1, base: null };
+    var sq = L.fmtQty(sp.qty), sx = sp.base === null ? '' : L.fmtQty(sp.base);
     var el = document.createElement('div');
     el.className = 'ask-layer'; el.id = 'ask-layer'; el.dataset.action = 'ask-cancel';
     el.innerHTML = '<div class="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title">' +
       '<p id="ask-title">' + head + ' ' + esc(usesPhrase(q.uses, q.from)) + '</p>' +
       '<label class="ask-opt"><input type="radio" name="ask-choice" value="same"><span>' + same + '</span></label>' +
-      '<label class="ask-opt"><input type="radio" name="ask-choice" value="diff" id="ask-diff"><span>' + (q.kind === 'removed' ? 'Keep it' : 'Different unit') + ': 1 ' + esc(q.from) + ' =</span>' +
-      '<input type="number" id="ask-x" step="any" min="0" inputmode="decimal" aria-label="How many ' + esc(q.to) + ' in 1 ' + esc(q.from) + '" value="' + (q.suggest === null ? '' : L.fmtQty(q.suggest)) + '">' +
-      '<span>' + esc(q.to) + '</span></label>' +
+      '<label class="ask-opt"><input type="radio" name="ask-choice" value="diff" id="ask-diff"><span>' + (q.kind === 'removed' ? 'Keep it' : 'Different unit') + ':</span>' +
+      '<span class="ask-conv"><input type="number" id="ask-q" step="any" min="0" inputmode="decimal" aria-label="Amount of ' + esc(q.from) + '" value="' + esc(sq) + '">' +
+      '<span>' + esc(q.from) + ' =</span>' +
+      '<input type="number" id="ask-x" step="any" min="0" inputmode="decimal" aria-label="Amount of ' + esc(q.to) + '" value="' + esc(sx) + '">' +
+      '<span>' + esc(q.to) + '</span></span></label>' +
       '<p class="ask-err" id="ask-err" role="alert"></p>' +
       '<div class="form-actions"><button type="button" class="btn-plain" data-action="ask-cancel">Cancel</button><span class="spacer"></span>' +
       '<button type="button" class="btn-primary" data-action="ask-ok">Save</button></div></div>';
@@ -1280,11 +1320,11 @@
   function cancelAsk() { var a = asking; closeAsk(); if (a && a.onCancel) a.onCancel(); }
   function answerAsk() {
     if (!asking) return;
-    var pick = document.querySelector('input[name="ask-choice"]:checked'), x = parseFloat($('ask-x').value);
+    var pick = document.querySelector('input[name="ask-choice"]:checked'), x = parseFloat($('ask-x').value), n = parseFloat($('ask-q').value);
     if (!pick) { $('ask-err').textContent = 'Choose one'; return; }
-    if (pick.value === 'diff' && !(x > 0)) { $('ask-err').textContent = 'Enter how many ' + asking.q.to + ' are in 1 ' + asking.q.from; return; }
+    if (pick.value === 'diff' && !(x > 0 && n > 0)) { $('ask-err').textContent = 'Both amounts must be above 0'; return; }
     var a = asking; closeAsk();
-    a.onAnswer(pick.value === 'same' ? { same: true } : { factor: x });
+    a.onAnswer(pick.value === 'same' ? { same: true } : { factor: x / n, qty: n, base: x });
   }
 
   // Units of one food that entries, combos, recipes or the basket use but the food no longer has
@@ -1512,7 +1552,7 @@
     else if (a === 'paste-clipboard') pasteFromClipboard();
     else if (a === 'photo-pick') { var pf = $('photo-file'); pf.value = ''; pf.click(); }
     else if (a === 'photo-remove') { var pd = photoDraft(), was = pd && pd.thumb; setDraftThumb(null); if (was) toast('Photo removed', { label: 'Undo', fn: function () { if (photoDraft() === pd) setDraftThumb(was); } }); }
-    else if (a === 'ff-add-unit') { var us = readUnitRows(); us.push({ unit: '', factor: '' }); renderUnitRows(us); var ns = document.querySelectorAll('#ff-units .u-name'); ns[ns.length - 1].focus(); }
+    else if (a === 'ff-add-unit') addUnitRow();
     else if (a === 'ff-remove-unit') el.closest('.ff-unit-row').remove();
     else if (a === 'ff-add-anyway') { foodDraft.dupOk = true; setNotice(''); submitFoodForm(); }
     else if (a === 'ff-update-existing') {
@@ -1529,7 +1569,7 @@
     else if (t.id === 'ff-paste') applyPaste(t.value);
     else if (t.id === 'ff-unit') Array.prototype.forEach.call(document.querySelectorAll('#ff-units .u-base'), function (b) { b.textContent = t.value.trim(); });
     else if (t.id === 'add-search') { adding.query = t.value; renderAddList(); }
-    else if (t.id === 'ask-x') { var dr = $('ask-diff'); if (dr) dr.checked = true; }
+    else if (t.id === 'ask-x' || t.id === 'ask-q') { var dr = $('ask-diff'); if (dr) dr.checked = true; }
     else if (t.id === 'en-qty') updateEntryDraft();
     else if (t.dataset && t.dataset.bkQty) editBasketItem(t.dataset.bkQty, { qty: parseFloat(t.value) || 0 });
     else if (t.dataset && t.dataset.cq && comboDraft) editComboDraft(t.dataset.cq, { qty: parseFloat(t.value) || 0 });
