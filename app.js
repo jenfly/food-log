@@ -178,7 +178,8 @@
         (rows.length ? '<button class="band-tot" data-action="meal-nutrition" data-slot="' + s + '">' + L.fmtCal(L.sumNutrition(rows).calories) + '</button>' : '');
       h += rows.length
         ? '<div class="band">' + swipeRow(actBtn('act-delete', 'Delete', 'meal-delete', 'data-slot="' + s + '"') + actBtn('act-copy', 'Copy', 'meal-copy', 'data-slot="' + s + '"'), inner) + '</div>'
-        : '<div class="band empty">' + inner + '</div>';
+        : '<div class="band empty">' + inner + '</div>' +
+          '<button class="empty-meal" data-action="add-open" data-slot="' + s + '">No foods logged yet</button>';
       rows.forEach(function (e) {
         h += '<div class="item">' + swipeRow(actBtn('act-delete', 'Delete', 'entry-delete', 'data-id="' + esc(e.id) + '"') +
           actBtn('act-copy', 'Copy', 'entry-copy', 'data-id="' + esc(e.id) + '"'),
