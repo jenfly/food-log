@@ -783,7 +783,10 @@
       '</form>' +
       '<div class="screen-foot">' +
       (food ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button>' : '') +
-      '<span></span><button type="submit" form="food-form" class="btn-primary">Save</button></div>';
+      '<span></span>' + (food ? '<button type="submit" form="food-form" class="btn-primary">Save</button>'
+        // New food: plain Save comes first, so Enter in a field just saves.
+        : '<button type="submit" form="food-form" class="btn-plain">Save</button>' +
+          '<button type="submit" form="food-form" class="btn-primary" data-then="basket">Save &amp; add to basket</button>') + '</div>';
     showSheet('food', h, 'full');
     // Only visible units are rows; hidden (renamed) units stay on the food when it is saved.
     renderUnitRows((f.units || []).filter(function (u) { return !u.renamed_to; }).map(function (u) { return Object.assign({}, u, { orig: u.unit }); }));
@@ -989,10 +992,22 @@
       row = L.makeFood(uuid(), Object.assign(fields, { source: foodDraft.source }));
     }
     var rr = L.refreshRecipes(state.foods.filter(function (x) { return x.id !== row.id; }).concat([row]), row.id);
+    var toBasket = foodDraft.toBasket;
     save('foods', [row].concat(rr.rows)).then(function () {
-      closeSheet(); renderFoods();
-      toast((existing ? 'Saved ' : 'Added ') + name + (rr.rows.length ? ' and updated ' + plural(rr.rows.length, 'recipe') : '') + stuckText(rr.stuck));
+      var msg = (existing ? 'Saved ' : 'Added ') + name + (rr.rows.length ? ' and updated ' + plural(rr.rows.length, 'recipe') : '') + stuckText(rr.stuck);
+      renderFoods();
+      if (toBasket) { addNewToBasket(row); toast(msg); return; }
+      closeSheet(); toast(msg);
     });
+  }
+  // "Save & add to basket": the food at its own amount, then the basket in place of the food page
+  // (same history entry, so back closes it). An empty basket starts today at the meal guessed from
+  // the time (Logic.guessMeal); one with items keeps its date and meal. Either can be changed there.
+  function addNewToBasket(food) {
+    setBasket(L.basketAdd(basket, [{ key: uuid(), food_id: food.id, qty: food.base_qty, unit: food.base_unit }],
+      { kind: 'new', slot: L.guessMeal(), today: L.localDateISO(), viewDate: L.localDateISO() }));
+    foodDraft = null;
+    openBasket();
   }
   /* ---------- Rescale: show the food per a different amount (misc/screens.md) ---------- */
   // The food as the form has it now, at full precision: { food } or { error }.
@@ -1835,7 +1850,11 @@
     }
   });
   document.addEventListener('submit', function (ev) {
-    if (ev.target.id === 'food-form') { ev.preventDefault(); submitFoodForm(); }
+    if (ev.target.id === 'food-form') {
+      ev.preventDefault();
+      if (foodDraft) foodDraft.toBasket = !!(ev.submitter && ev.submitter.dataset.then === 'basket');
+      submitFoodForm();
+    }
     else if (ev.target.id === 'recipe-form') { ev.preventDefault(); submitRecipe(); }
     else if (ev.target.id === 'combo-form') { ev.preventDefault(); submitComboSave(); }
   });

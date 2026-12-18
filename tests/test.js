@@ -15,6 +15,20 @@ test('nearestSlot uses the plan hours', () => {
   assert.equal(L.nearestSlot(1), 'breakfast');
 });
 
+test('guessMeal picks the meal just eaten from the time', () => {
+  const at = (h, m) => L.guessMeal(new Date(2026, 11, 17, h, m));
+  assert.equal(at(0, 30), 'breakfast');
+  assert.equal(at(10, 29), 'breakfast');
+  assert.equal(at(10, 30), 'lunch');
+  assert.equal(at(14, 29), 'lunch');
+  assert.equal(at(14, 30), 'pm_snack');
+  assert.equal(at(16, 59), 'pm_snack');
+  assert.equal(at(17, 0), 'dinner');
+  assert.equal(at(20, 29), 'dinner');
+  assert.equal(at(20, 30), 'late_snack');
+  assert.equal(at(23, 59), 'late_snack');
+});
+
 test('localDateISO uses the local date, not UTC', () => {
   const d = new Date(2026, 11, 16, 23, 30); // 11:30 pm local
   assert.equal(L.localDateISO(d), '2026-12-16');

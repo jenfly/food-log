@@ -20,6 +20,22 @@
     return best;
   }
 
+  // "Save & add to basket" on a new food guesses the meal just eaten from the time of day.
+  // Each cutoff is the hour (fractions allowed: 10.5 is 10:30) a slot starts; edit them here.
+  var MEAL_GUESS = [
+    { from: 0, slot: 'breakfast' },
+    { from: 10.5, slot: 'lunch' },
+    { from: 14.5, slot: 'pm_snack' },
+    { from: 17, slot: 'dinner' },
+    { from: 20.5, slot: 'late_snack' }
+  ];
+  function guessMeal(d) {
+    d = d || new Date();
+    var h = d.getHours() + d.getMinutes() / 60, slot = MEAL_GUESS[0].slot;
+    MEAL_GUESS.forEach(function (m) { if (h >= m.from) slot = m.slot; });
+    return slot;
+  }
+
   /* ---------- snack view ----------
      How the Day screen shows snacks: 'separate' (the six slots) or 'combined' (Breakfast, Lunch,
      Dinner, Snacks). Display only: entries always keep one of the six SLOTS, which the meal pickers
@@ -1066,7 +1082,7 @@
   }
 
   var api = {
-    SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
+    SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot, MEAL_GUESS: MEAL_GUESS, guessMeal: guessMeal,
     SNACK_SLOTS: SNACK_SLOTS, snackView: snackView, slotGroups: slotGroups, groupForSlot: groupForSlot, dayGroups: dayGroups,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
     unitFactor: unitFactor, scaleFood: scaleFood, currentUnit: currentUnit, displayUnit: currentUnit, calPerUnit: calPerUnit, sameCal: sameCal,

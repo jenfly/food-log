@@ -292,6 +292,40 @@ test('pasting a food that exists offers to update it; bad JSON keeps the text', 
   assert.equal((await w.__store.all('foods')).filter((f) => /banana/i.test(f.name)).length, 2);
 });
 
+test('Save & add to basket: saves the new food, adds it at its own amount, keeps the basket', async () => {
+  const { w, $, $$, click, input, L } = await boot(async (L, store) => { await usualHistory(L, store); });
+  const newFood = async (name, qty, unit, cal) => {
+    if (!$('[data-action="food-new"]')) await click($('[data-tab="foods"]'));
+    await click($('[data-action="food-new"]')); await click($('[data-action="new-food"]'));
+    await input($('#ff-name'), name); await input($('#ff-qty'), qty); await input($('#ff-unit'), unit); await input($('#ff-cal'), cal);
+  };
+  await newFood('Plum', '1', 'medium', '30');
+  assert.deepEqual($$('.screen-foot [type="submit"]').map((b) => b.textContent), ['Save', 'Save & add to basket']);
+  await click($('.screen-foot [data-then="basket"]'));
+  const plum = (await w.__store.all('foods')).find((f) => f.name === 'Plum');
+  assert.ok(plum, 'saved');
+  assert.ok($('#bk-slot'), 'the basket is showing');
+  assert.equal($('#bk-slot').value, L.guessMeal());
+  assert.equal($('#bk-date').value, L.localDateISO());
+  await input($('#bk-slot'), 'dinner', 'change');
+  // A second new food joins the basket, which keeps its items and meal
+  await click($('[data-action="sheet-close"]'));
+  await newFood('Kiwi', '2', 'whole', '84');
+  await click($('.screen-foot [data-then="basket"]'));
+  assert.equal($('#bk-slot').value, 'dinner');
+  const kiwi = (await w.__store.all('foods')).find((f) => f.name === 'Kiwi');
+  const items = (await w.__store.getMeta('basket')).items.map((i) => [i.food_id, i.qty, i.unit]);
+  assert.deepEqual(JSON.parse(JSON.stringify(items)), [[plum.id, 1, 'medium'], [kiwi.id, 2, 'whole']]);
+  // Plain Save just saves and closes; Edit food has only Save
+  await click($('[data-action="sheet-close"]'));
+  await newFood('Pear', '1', 'medium', '100');
+  await click($('.screen-foot .btn-plain[type="submit"]'));
+  assert.ok(!$('#food-form') && !$('#bk-slot'), 'closed');
+  assert.equal((await w.__store.getMeta('basket')).items.length, 2, 'basket untouched');
+  await click($(`[data-action="food-open"][data-id="${plum.id}"]`));
+  assert.deepEqual($$('.screen-foot [type="submit"]').map((b) => b.textContent), ['Save']);
+});
+
 test('stage 6: suggestions, saving combos from Add and the basket, the Combos list', async () => {
   const { w, $, $$, click, input } = await boot(async (L, store) => { await usualHistory(L, store); });
   const submit = async (id) => { $('#' + id).dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle(); };
