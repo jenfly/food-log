@@ -947,57 +947,56 @@ test('Combined (remembered): snacks show AM, PM, late in one section; empty day 
   assert.match($('#sheet-root').textContent, /3 foods/);
 });
 
-test('Combined: logging to Snacks saves PM snack; a late-snack basket logs as PM snack', async () => {
+test('Combined: Snacks starts the basket at PM snack; AM or late snack can still be picked', async () => {
   let ctx;
-  const { $, $$, click, entries, L } = await boot(async (L, store) => { ctx = await usualHistory(L, store); }, { snacks: 'combined' });
+  const { $, $$, click, input, entries, L } = await boot(async (L, store) => { ctx = await usualHistory(L, store); }, { snacks: 'combined' });
   await click($('[data-action="add-open"][data-slot="snacks"]'));
   assert.match($('#add-label').textContent, /^Snacks · /);
   const top = $$('#add-list [data-action="add-food"]').slice(0, 3).map((r) => r.dataset.id).sort();
   assert.deepEqual(top, ['f-banana', 'f-cookie', 'f-yogurt'], 'all three snack slots rank as snacks');
+  await click($('#add-list [data-id="f-banana"]'));
+  await click($('#add-foot [data-action="basket-open"]'));
+  assert.equal($('#bk-slot').value, 'pm_snack', 'defaults to PM snack');
+  assert.equal($('#bk-slot-label').textContent, 'PM snack');
+  assert.deepEqual($$('#bk-slot option').map((o) => o.value), [...L.SLOTS], 'all six slots to choose from');
+  await input($('#bk-slot'), 'am_snack', 'change');
+  await click($('#bk-log'));
+  assert.match($('#toast').textContent, /Logged 1 food to AM snack/);
+  // Later: a snack left at the default
+  await click($('[data-action="add-open"][data-slot="snacks"]'));
   await click($('#add-list [data-id="f-cookie"]'));
   await click($('#add-foot [data-action="basket-open"]'));
-  assert.equal($('#bk-slot').value, 'snacks');
-  assert.deepEqual($$('#bk-slot option').map((o) => o.textContent), ['Breakfast', 'Lunch', 'Dinner', 'Snacks']);
   await click($('#bk-log'));
-  assert.match($('#toast').textContent, /Logged 1 food to Snacks/);
-  assert.deepEqual((await entries()).filter((e) => e.log_date === ctx.today).map((e) => e.slot), ['pm_snack']);
-  // A late-snack basket started in Separate, logged after switching to Combined
-  await click($('#menu-btn'));
-  await click($('[data-action="snack-view"][data-view="separate"]'));
-  await click($('#menu-btn'));
-  await click($('[data-action="add-open"][data-slot="late_snack"]'));
-  await click($('#add-list [data-id="f-banana"]'));
-  await click($('.searchbar [data-action="sheet-close"]'));
-  await click($('#menu-btn'));
-  await click($('[data-action="snack-view"][data-view="combined"]'));
-  await click($('#menu-btn'));
-  await click($('#basket-btn'));
-  assert.equal($('#bk-slot-label').textContent, 'Snacks');
+  const mine = (await entries()).filter((e) => e.log_date === ctx.today);
+  assert.deepEqual(mine.map((e) => e.food_id + ':' + e.slot).sort(), ['f-banana:am_snack', 'f-cookie:pm_snack']);
+  // Both show under Snacks, AM first
+  assert.deepEqual(bandKeys($$), ['breakfast', 'lunch', 'dinner', 'snacks']);
+  assert.equal($('#panel-day [data-action="meal-nutrition"][data-slot="snacks"]').textContent, String(105 + 220));
+  assert.deepEqual($$('#panel-day [data-action="entry-open"]').map((r) => mine.find((e) => e.id === r.dataset.id).food_id), ['f-banana', 'f-cookie']);
+  // A late-snack basket logs as late snack
+  await click($('[data-action="add-open"][data-slot="snacks"]'));
+  await click($('#add-list [data-id="f-yogurt"]'));
+  await click($('#add-foot [data-action="basket-open"]'));
+  await input($('#bk-slot'), 'late_snack', 'change');
   await click($('#bk-log'));
-  const banana = (await entries()).find((e) => e.log_date === ctx.today && e.food_id === 'f-banana');
-  assert.equal(banana.slot, 'pm_snack');
-  // In Separate, both appear under PM snack
-  await click($('#menu-btn'));
-  await click($('[data-action="snack-view"][data-view="separate"]'));
-  const pm = $$('#panel-day .band-add').findIndex((b) => b.dataset.slot === 'pm_snack');
-  assert.ok(pm >= 0);
-  assert.equal($('#panel-day [data-action="meal-nutrition"][data-slot="pm_snack"]').textContent, String(220 + 105));
+  assert.equal((await entries()).find((e) => e.log_date === ctx.today && e.food_id === 'f-yogurt').slot, 'late_snack');
   assert.ok((await entries()).every((e) => L.SLOTS.includes(e.slot)), 'never saved as "snacks"');
 });
 
-test('Combined: editing a snack keeps its slot; moving lunch to Snacks saves PM snack', async () => {
+test('Combined: the entry editor shows the real slot; editing keeps it, moving changes it', async () => {
   const { $, click, input, entries } = await boot(async (L, store) => { await usualHistory(L, store); }, { snacks: 'combined' });
   await click($('[data-action="day-prev"]'));
   for (const id of ['h1-am_snack-0', 'h1-late_snack-0']) {
+    const slot = id.split('-')[1];
     await click($(`[data-action="entry-open"][data-id="${id}"]`));
-    assert.equal($('#en-slot').value, 'snacks');
+    assert.equal($('#en-slot').value, slot);
     await input($('#en-qty'), '2');
     await click($('[data-action="entry-save"]'));
     const e = (await entries()).find((x) => x.id === id);
-    assert.deepEqual([e.qty, e.slot], [2, id.split('-')[1]]);
+    assert.deepEqual([e.qty, e.slot], [2, slot]);
   }
   await click($('[data-action="entry-open"][data-id="h1-lunch-1"]'));
-  await input($('#en-slot'), 'snacks', 'change');
+  await input($('#en-slot'), 'pm_snack', 'change');
   await click($('[data-action="entry-save"]'));
   assert.equal((await entries()).find((x) => x.id === 'h1-lunch-1').slot, 'pm_snack');
 });
@@ -1008,7 +1007,7 @@ test('Combined: deleting Snacks undoes to the original slots; copying keeps the 
   const y = L.addDays(ctx.today, -1);
   await click($('[data-action="day-prev"]'));
   await click($('#panel-day [data-action="meal-copy"][data-slot="snacks"]'));
-  assert.equal($('#bk-slot').value, 'snacks');
+  assert.equal($('#bk-slot').value, 'am_snack', 'the copy keeps its first snack slot');
   assert.deepEqual($$('#bk-list .n').map((n) => n.textContent), ['banana', 'Greek yogurt', 'sugar cookie']);
   await click($('.screen-head [data-action="sheet-close"]'));
   const snacks = async () => (await entries()).filter((e) => e.log_date === y && L.SNACK_SLOTS.includes(e.slot));

@@ -496,22 +496,13 @@ test('slotGroups: Separate is the six slots; Combined is Breakfast, Lunch, Dinne
   assert.equal(c[3].saveAs, 'pm_snack');
 });
 
-test('groupForSlot and slotToSave never save "snacks"', () => {
+test('groupForSlot: snack slots show under Snacks in Combined; every group saves a real slot', () => {
   assert.equal(L.groupForSlot('late_snack', 'combined').key, 'snacks');
   assert.equal(L.groupForSlot('late_snack', 'separate').key, 'late_snack');
   assert.equal(L.groupForSlot('snacks', 'separate').key, 'pm_snack');
   assert.equal(L.groupForSlot('lunch', 'combined').key, 'lunch');
-  assert.equal(L.slotToSave('snacks', 'combined'), 'pm_snack', 'new snacks log as PM snack');
-  assert.equal(L.slotToSave('late_snack', 'combined'), 'pm_snack', 'a late-snack basket logged in Combined');
-  assert.equal(L.slotToSave('snacks', 'combined', 'am_snack'), 'am_snack', 'an edited snack keeps its slot');
-  assert.equal(L.slotToSave('snacks', 'combined', 'late_snack'), 'late_snack');
-  assert.equal(L.slotToSave('snacks', 'combined', 'lunch'), 'pm_snack', 'moved from lunch');
-  assert.equal(L.slotToSave('dinner', 'combined', 'am_snack'), 'dinner');
-  assert.equal(L.slotToSave('late_snack', 'separate'), 'late_snack');
-  assert.equal(L.slotToSave('snacks', 'separate'), 'pm_snack');
-  for (const v of ['separate', 'combined']) for (const k of ['snacks', ...L.SLOTS]) for (const o of [undefined, ...L.SLOTS]) {
-    assert.ok(L.SLOTS.includes(L.slotToSave(k, v, o)), `${k} ${v} ${o}`);
-  }
+  assert.equal(L.groupForSlot('snacks', 'combined').saveAs, 'pm_snack', 'adding to Snacks starts at PM snack');
+  for (const v of ['separate', 'combined']) L.slotGroups(v).forEach((g) => assert.ok(L.SLOTS.includes(g.saveAs), g.key));
 });
 
 test('dayGroups: snacks in AM, PM, late order, then created_at; totals match', () => {

@@ -22,8 +22,9 @@
 
   /* ---------- snack view ----------
      How the Day screen shows snacks: 'separate' (the six slots) or 'combined' (Breakfast, Lunch,
-     Dinner, Snacks). Display only: entries always keep one of the six SLOTS. The group key 'snacks'
-     must never be saved as a slot. */
+     Dinner, Snacks). Display only: entries always keep one of the six SLOTS, which the meal pickers
+     list in both views. The group key 'snacks' must never be saved as a slot; adding to Snacks
+     starts at its saveAs, PM snack. */
   var SNACK_SLOTS = ['am_snack', 'pm_snack', 'late_snack'];
   function snackView(v) { return v === 'combined' ? 'combined' : 'separate'; }
   function slotGroups(view) {
@@ -38,13 +39,6 @@
   function groupForSlot(slot, view) {
     if (slot === 'snacks' && snackView(view) === 'separate') slot = 'pm_snack';
     return slotGroups(view).filter(function (g) { return g.key === slot || g.slots.indexOf(slot) !== -1; })[0] || null;
-  }
-  // The slot to save for a group picked in this view. An entry already in the group keeps its own
-  // slot (originalSlot), so editing an AM snack under Snacks leaves it an AM snack.
-  function slotToSave(groupKey, view, originalSlot) {
-    var g = groupForSlot(groupKey, view);
-    if (!g) return SLOTS.indexOf(originalSlot) !== -1 ? originalSlot : null;
-    return originalSlot && g.slots.indexOf(originalSlot) !== -1 ? originalSlot : g.saveAs;
   }
   // A day's entries by group, in the view's order: [{ group, rows }]. Within a group, rows follow
   // the slot order, then created_at.
@@ -1061,7 +1055,7 @@
 
   var api = {
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
-    SNACK_SLOTS: SNACK_SLOTS, snackView: snackView, slotGroups: slotGroups, groupForSlot: groupForSlot, slotToSave: slotToSave, dayGroups: dayGroups,
+    SNACK_SLOTS: SNACK_SLOTS, snackView: snackView, slotGroups: slotGroups, groupForSlot: groupForSlot, dayGroups: dayGroups,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
     unitFactor: unitFactor, scaleFood: scaleFood, currentUnit: currentUnit, displayUnit: currentUnit, calPerUnit: calPerUnit, sameCal: sameCal,
     normalizeUnits: normalizeUnits, unitPair: unitPair, usualAmount: usualAmount, rescaleFood: rescaleFood, unitFromPair: unitFromPair, hasPair: hasPair, tidy: tidy, unitUses: unitUses, planUnits: planUnits, answerUnit: answerUnit, unitRepairs: unitRepairs, entryName: entryName, sumNutrition: sumNutrition,

@@ -26,10 +26,10 @@
     // Placeholder for foods without a photo: a plain bowl (drawn for this app).
     bowl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h17a8.5 7 0 0 1-17 0z"/><path d="M9.5 16.5h5"/></svg>'
   };
-  // Meal picker options in the current snack view; values are group keys, `sel` a slot or group key.
+  // Meal picker options: always the six saved slots, also in Combined, so a snack can be logged
+  // (or moved) as AM, PM or late snack while all of them show under Snacks.
   function slotOptions(sel) {
-    var cur = group(sel);
-    return L.slotGroups(view.snacks).map(function (g) { return '<option value="' + g.key + '"' + (cur && g.key === cur.key ? ' selected' : '') + '>' + g.label + '</option>'; }).join('');
+    return L.SLOTS.map(function (s) { return '<option value="' + s + '"' + (s === sel ? ' selected' : '') + '>' + L.SLOT_LABELS[s] + '</option>'; }).join('');
   }
   // The Day screen group (meal) showing a slot or group key: { key, label, slots, saveAs }.
   function group(slot) { return L.groupForSlot(slot, view.snacks); }
@@ -416,8 +416,7 @@
   function saveEntry() {
     var d = editing && editing.draft;
     if (!d) { toast(parseFloat($('en-qty').value) > 0 ? 'Fix the unit first' : 'Enter an amount above 0'); return; }
-    // A snack kept under Snacks keeps its own slot; a move into Snacks saves as PM snack.
-    var row = Object.assign({}, d, { slot: L.slotToSave($('en-slot').value, view.snacks, editing.entry.slot), log_date: $('en-date').value || d.log_date });
+    var row = Object.assign({}, d, { slot: $('en-slot').value, log_date: $('en-date').value || d.log_date });
     var before = Object.assign({}, editing.entry);
     save('entries', [row]).then(function () {
       closeSheet(); render();
@@ -455,8 +454,9 @@
     }).join('') : '<p class="empty-note">No matching foods</p>';
     fillThumbs($('add-list'));
   }
-  // The slot new foods from Add go in: the meal's saved slot (Snacks saves as PM snack).
-  function addingSlot() { return adding && adding.slot ? L.slotToSave(adding.slot, view.snacks) : null; }
+  // The slot new foods from Add start in: the meal's saved slot (Snacks starts as PM snack; the
+  // basket's picker can change it).
+  function addingSlot() { var g = adding && adding.slot ? group(adding.slot) : null; return g ? g.saveAs : null; }
   function basketTotal() {
     return L.basketLines(basket, foodsById()).reduce(function (s, l) { return s + (l.scaled ? l.scaled.calories : 0); }, 0);
   }
@@ -505,7 +505,7 @@
   }
   function renderWhen() {
     $('bk-date-label').textContent = L.dayLabel(basket.date, L.localDateISO());
-    $('bk-slot-label').textContent = slotLabel(basket.slot);
+    $('bk-slot-label').textContent = L.SLOT_LABELS[basket.slot];
   }
   function renderBasketList() {
     var lines = L.basketLines(basket, foodsById());
@@ -575,17 +575,15 @@
     showSheet('nutrition', '<h2>Basket</h2>' + bigCal(L.sumNutrition(items).calories, plural(items.length, 'food')) + nutritionPanel(items) +
       '<div class="form-actions"><button class="btn-primary" data-action="basket-open">Back to basket</button></div>');
   }
-  // The slot is decided now, in the view in use: in Combined any snack logs as PM snack.
   function logBasket() {
     var b = basket;
-    var g = group(b.slot);
-    var entries = L.basketToEntries(Object.assign({}, b, { slot: L.slotToSave(g ? g.key : b.slot, view.snacks) }), foodsById(), uuid);
+    var entries = L.basketToEntries(b, foodsById(), uuid);
     save('entries', entries).then(function () {
       setBasket(L.emptyBasket());
       closeSheet();
       view.date = b.date;
       setTab('day');
-      toast('Logged ' + plural(entries.length, 'food') + ' to ' + (g ? g.label : ''), { label: 'Undo', fn: function () {
+      toast('Logged ' + plural(entries.length, 'food') + ' to ' + L.SLOT_LABELS[b.slot], { label: 'Undo', fn: function () {
         var now = new Date().toISOString();
         save('entries', entries.map(function (e) { return Object.assign({}, e, { deleted_at: now }); })).then(function () {
           setBasket(b); render();
@@ -1771,7 +1769,7 @@
     else if (t.id === 'trend-key') { trend.key = t.value; renderTrends(); }
     else if ((t.id === 'trend-from' || t.id === 'trend-to') && t.value) { trend.custom[t.id === 'trend-from' ? 'from' : 'to'] = t.value; renderTrends(); }
     else if (t.id === 'bk-date' && t.value) { setBasket(Object.assign({}, basket, { date: t.value })); renderWhen(); }
-    else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: L.slotToSave(t.value, view.snacks, basket.slot) })); renderWhen(); }
+    else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: t.value })); renderWhen(); }
     else if (t.dataset && t.dataset.bkUnit) { editBasketItem(t.dataset.bkUnit, { unit: t.value }); renderBasketList(); }
     else if (t.dataset && t.dataset.cu && comboDraft) { t.previousElementSibling.textContent = t.value; editComboDraft(t.dataset.cu, { unit: t.value }); }
     else if (t.dataset && t.dataset.rfUnit && recipeDraft) {
