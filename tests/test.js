@@ -485,4 +485,65 @@ test('thumb goes with the food row: new foods, old rows, server rows, JSON backu
   assert.equal(r.thumb, WEBP, 'recipes keep their photo');
 });
 
+/* ---------- snack view ---------- */
+test('slotGroups: Separate is the six slots; Combined is Breakfast, Lunch, Dinner, Snacks', () => {
+  assert.deepEqual(L.slotGroups('separate').map((g) => g.key), L.SLOTS);
+  assert.deepEqual(L.slotGroups(undefined).map((g) => g.key), L.SLOTS, 'missing value is Separate');
+  assert.deepEqual(L.slotGroups('nonsense').map((g) => g.key), L.SLOTS, 'unknown value is Separate');
+  const c = L.slotGroups('combined');
+  assert.deepEqual(c.map((g) => g.label), ['Breakfast', 'Lunch', 'Dinner', 'Snacks']);
+  assert.deepEqual(c[3].slots, ['am_snack', 'pm_snack', 'late_snack']);
+  assert.equal(c[3].saveAs, 'pm_snack');
+});
+
+test('groupForSlot and slotToSave never save "snacks"', () => {
+  assert.equal(L.groupForSlot('late_snack', 'combined').key, 'snacks');
+  assert.equal(L.groupForSlot('late_snack', 'separate').key, 'late_snack');
+  assert.equal(L.groupForSlot('snacks', 'separate').key, 'pm_snack');
+  assert.equal(L.groupForSlot('lunch', 'combined').key, 'lunch');
+  assert.equal(L.slotToSave('snacks', 'combined'), 'pm_snack', 'new snacks log as PM snack');
+  assert.equal(L.slotToSave('late_snack', 'combined'), 'pm_snack', 'a late-snack basket logged in Combined');
+  assert.equal(L.slotToSave('snacks', 'combined', 'am_snack'), 'am_snack', 'an edited snack keeps its slot');
+  assert.equal(L.slotToSave('snacks', 'combined', 'late_snack'), 'late_snack');
+  assert.equal(L.slotToSave('snacks', 'combined', 'lunch'), 'pm_snack', 'moved from lunch');
+  assert.equal(L.slotToSave('dinner', 'combined', 'am_snack'), 'dinner');
+  assert.equal(L.slotToSave('late_snack', 'separate'), 'late_snack');
+  assert.equal(L.slotToSave('snacks', 'separate'), 'pm_snack');
+  for (const v of ['separate', 'combined']) for (const k of ['snacks', ...L.SLOTS]) for (const o of [undefined, ...L.SLOTS]) {
+    assert.ok(L.SLOTS.includes(L.slotToSave(k, v, o)), `${k} ${v} ${o}`);
+  }
+});
+
+test('dayGroups: snacks in AM, PM, late order, then created_at; totals match', () => {
+  const d = '2026-12-16';
+  const rows = [
+    { id: 'l', log_date: d, slot: 'late_snack', created_at: '2026-12-16T01:00:00Z', calories: 50, deleted_at: null },
+    { id: 'p2', log_date: d, slot: 'pm_snack', created_at: '2026-12-16T03:00:00Z', calories: 20, deleted_at: null },
+    { id: 'p1', log_date: d, slot: 'pm_snack', created_at: '2026-12-16T02:00:00Z', calories: 30, deleted_at: null },
+    { id: 'a', log_date: d, slot: 'am_snack', created_at: '2026-12-16T09:00:00Z', calories: 40, deleted_at: null },
+    { id: 'b', log_date: d, slot: 'breakfast', created_at: '2026-12-16T09:00:00Z', calories: 300, deleted_at: null }
+  ];
+  const c = L.dayGroups(rows, d, 'combined');
+  assert.deepEqual(c.map((x) => x.group.key), ['breakfast', 'lunch', 'dinner', 'snacks']);
+  assert.deepEqual(c[3].rows.map((e) => e.id), ['a', 'p1', 'p2', 'l']);
+  const s = L.dayGroups(rows, d, 'separate');
+  assert.equal(s.length, 6);
+  const total = (gs) => gs.reduce((t, x) => t + x.rows.reduce((u, e) => u + e.calories, 0), 0);
+  assert.equal(total(c), total(s));
+});
+
+test('rankFoods and rankCombos count every slot in opts.slots as a match', () => {
+  const nut = fd('nut', 'Almonds'), chip = fd('chip', 'Chips');
+  const es = [en('1', nut, '2026-12-10', 'late_snack'), en('2', nut, '2026-12-11', 'am_snack'),
+    en('3', chip, '2026-12-10', 'lunch'), en('4', chip, '2026-12-11', 'lunch'), en('5', chip, '2026-12-12', 'pm_snack')];
+  const opts = { today: '2026-12-17' };
+  assert.equal(L.rankFoods([nut, chip], es, Object.assign({ slot: 'pm_snack' }, opts))[0].id, 'chip');
+  assert.equal(L.rankFoods([nut, chip], es, Object.assign({ slots: L.SNACK_SLOTS }, opts))[0].id, 'chip', 'a tie at 4 each goes to chips, logged later');
+  es.push(en('6', nut, '2026-12-13', 'late_snack'));
+  assert.equal(L.rankFoods([nut, chip], es, Object.assign({ slots: L.SNACK_SLOTS }, opts))[0].id, 'nut');
+  const combos = [L.makeCombo('cA', 'A', [{ food_id: 'nut', qty: 1, unit: 'piece' }]), L.makeCombo('cB', 'B', [{ food_id: 'chip', qty: 1, unit: 'piece' }])];
+  assert.equal(L.rankCombos(combos, es, Object.assign({ slots: L.SNACK_SLOTS }, opts))[0].id, 'cA');
+  assert.equal(L.rankCombos(combos, es, Object.assign({ slot: 'lunch' }, opts))[0].id, 'cB');
+});
+
 run();

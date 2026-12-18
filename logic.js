@@ -20,6 +20,46 @@
     return best;
   }
 
+  /* ---------- snack view ----------
+     How the Day screen shows snacks: 'separate' (the six slots) or 'combined' (Breakfast, Lunch,
+     Dinner, Snacks). Display only: entries always keep one of the six SLOTS. The group key 'snacks'
+     must never be saved as a slot. */
+  var SNACK_SLOTS = ['am_snack', 'pm_snack', 'late_snack'];
+  function snackView(v) { return v === 'combined' ? 'combined' : 'separate'; }
+  function slotGroups(view) {
+    if (snackView(view) === 'combined') {
+      return ['breakfast', 'lunch', 'dinner'].map(function (s) { return { key: s, label: SLOT_LABELS[s], slots: [s], saveAs: s }; })
+        .concat([{ key: 'snacks', label: 'Snacks', slots: SNACK_SLOTS.slice(), saveAs: 'pm_snack' }]);
+    }
+    return SLOTS.map(function (s) { return { key: s, label: SLOT_LABELS[s], slots: [s], saveAs: s }; });
+  }
+  // The group showing a slot (or a group key) in this view; null when unknown. 'snacks' in
+  // Separate is PM snack, where Combined saves snacks.
+  function groupForSlot(slot, view) {
+    if (slot === 'snacks' && snackView(view) === 'separate') slot = 'pm_snack';
+    return slotGroups(view).filter(function (g) { return g.key === slot || g.slots.indexOf(slot) !== -1; })[0] || null;
+  }
+  // The slot to save for a group picked in this view. An entry already in the group keeps its own
+  // slot (originalSlot), so editing an AM snack under Snacks leaves it an AM snack.
+  function slotToSave(groupKey, view, originalSlot) {
+    var g = groupForSlot(groupKey, view);
+    if (!g) return SLOTS.indexOf(originalSlot) !== -1 ? originalSlot : null;
+    return originalSlot && g.slots.indexOf(originalSlot) !== -1 ? originalSlot : g.saveAs;
+  }
+  // A day's entries by group, in the view's order: [{ group, rows }]. Within a group, rows follow
+  // the slot order, then created_at.
+  function dayGroups(entries, iso, view) {
+    var bySlot = entriesForDay(entries, iso);
+    return slotGroups(view).map(function (g) {
+      return { group: g, rows: g.slots.reduce(function (a, s) { return a.concat(bySlot[s]); }, []) };
+    });
+  }
+  // Slots that count as "this meal" when ranking: opts.slots, or the one opts.slot.
+  function matchSlots(opts) {
+    if (opts.slots) return opts.slots;
+    return opts.slot ? [opts.slot] : [];
+  }
+
   /* ---------- nutrients ---------- */
   // Keys match the paste format. Order is the display order.
   // Display order: protein, carbs, fiber, sugars, fat, saturated fat, cholesterol, sodium, then the rest.
@@ -589,15 +629,17 @@
     });
   }
 
+  // opts.slot (one slot) or opts.slots (several, e.g. all snacks) counts double.
   function rankFoods(foods, entries, opts) {
     opts = opts || {};
+    var match = matchSlots(opts);
     var since = opts.today ? addDays(opts.today, -90) : '';
     var stat = {};
     entries.forEach(function (e) {
       if (e.deleted_at) return;
       var s = stat[e.food_id] || (stat[e.food_id] = { score: 0, last: '' });
       if (e.log_date > s.last) s.last = e.log_date;
-      if (e.log_date >= since) s.score += (opts.slot && e.slot === opts.slot) ? 2 : 1;
+      if (e.log_date >= since) s.score += match.indexOf(e.slot) !== -1 ? 2 : 1;
     });
     var words = (opts.query || '').toLowerCase().split(/\s+/).filter(Boolean);
     return foods.filter(function (f) {
@@ -928,10 +970,11 @@
   }
 
   // Saved combos for a list: those whose foods were all logged together most often first (in the
-  // last 90 days when `today` is given, with meals in `slot` counting double), then by name.
+  // last 90 days when `today` is given, with meals in `slot` or `slots` counting double), then by name.
   // `query` filters by words in the name.
   function rankCombos(combos, entries, opts) {
     opts = opts || {};
+    var match = matchSlots(opts);
     var since = opts.today ? addDays(opts.today, -90) : '';
     var meals = mealsOf(entries).filter(function (m) { return m.date >= since; });
     var words = (opts.query || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -940,7 +983,7 @@
       return words.every(function (w) { return hay.indexOf(w) !== -1; });
     }).map(function (c) {
       var ids = idSet(c.items || []), score = 0;
-      if (ids.length) meals.forEach(function (m) { if (containsAll(m.set, ids)) score += (opts.slot && m.slot === opts.slot) ? 2 : 1; });
+      if (ids.length) meals.forEach(function (m) { if (containsAll(m.set, ids)) score += match.indexOf(m.slot) !== -1 ? 2 : 1; });
       return { combo: c, score: score };
     }).sort(function (a, b) { return b.score - a.score || byName(a.combo, b.combo); })
       .map(function (x) { return x.combo; });
@@ -1018,6 +1061,7 @@
 
   var api = {
     SLOTS: SLOTS, SLOT_LABELS: SLOT_LABELS, SLOT_HOURS: SLOT_HOURS, nearestSlot: nearestSlot,
+    SNACK_SLOTS: SNACK_SLOTS, snackView: snackView, slotGroups: slotGroups, groupForSlot: groupForSlot, slotToSave: slotToSave, dayGroups: dayGroups,
     NUTRIENTS: NUTRIENTS, NUTRIENT_KEYS: NUTRIENT_KEYS, cleanNutrients: cleanNutrients,
     unitFactor: unitFactor, scaleFood: scaleFood, currentUnit: currentUnit, displayUnit: currentUnit, calPerUnit: calPerUnit, sameCal: sameCal,
     normalizeUnits: normalizeUnits, unitPair: unitPair, usualAmount: usualAmount, rescaleFood: rescaleFood, unitFromPair: unitFromPair, hasPair: hasPair, tidy: tidy, unitUses: unitUses, planUnits: planUnits, answerUnit: answerUnit, unitRepairs: unitRepairs, entryName: entryName, sumNutrition: sumNutrition,

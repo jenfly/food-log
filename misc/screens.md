@@ -14,6 +14,8 @@ Three tabs cover everything: Day, Trends and Foods. Follow Meal Planner’s styl
 - Delete and Copy are also in the food and meal detail views, for use with a mouse.
 - Tap an entry to see its full nutrition for the amount eaten, or to edit its quantity, slot or date.
 - Get today’s date from the phone’s local date, never `toISOString()`, which switches to tomorrow in the late afternoon.
+- Snacks view (⋯ menu > Day view > Snacks: **Separate** | **Combined**, added Dec 17, 2026). Separate (the default) shows the six slots. Combined shows Breakfast, Lunch, Dinner, Snacks: AM, PM and late snacks all appear under Snacks (AM first, then PM, then late, each by `created_at`, with no slot labels), and its total, nutrition, Copy and Delete cover all three. A day without snacks shows one empty Snacks row. It is display only: saved slots never change when switching, and the choice is kept on the device (`localStorage` `food-log-snack-view`), not synced. The Day screen redraws at once and the menu stays open.
+- In Combined, meal pickers list the four meals. Anything logged to Snacks is saved as `pm_snack`, decided when Log is tapped (so a Late snack basket logged in Combined becomes PM snack). Editing a snack that stays under Snacks keeps its own slot; moving a food into Snacks saves it as `pm_snack`. Adding to Snacks ranks foods and combos from all three snack slots; common combinations are still found from the saved slots, and say "mostly snacks". Import, export, backup, sync and Trends always use the six slots.
 
 ## Basket
 

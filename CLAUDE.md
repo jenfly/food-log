@@ -29,6 +29,7 @@ Classic `<script>` tags, loaded in this order. No modules, no bundler.
   - Swipe rows (`swipeRow()`): pointer events with `touch-action: pan-y`, so only a sideways drag opens a row; one open at a time.
   - Basket: `{ date, slot, items }` in IndexedDB `meta` (device only, never synced). Items point at foods, so logging uses the food's current nutrition.
   - Undo: `toast(msg, { label: 'Undo', fn })`. Deletes are soft (`deleted_at`), so undo just clears it.
+  - Snacks view (`view.snacks`, menu > Day view): `separate` or `combined`, in localStorage `food-log-snack-view`, read before the first draw. Display only: `Logic.slotGroups()`/`groupForSlot()`/`dayGroups()` group the six slots into meals (the group key `snacks` covers all three snack slots); `slotToSave()` turns a picked group back into a real slot (a snack kept under Snacks keeps its slot; new or moved snacks save as `pm_snack`, decided at Log time). `rankFoods()`/`rankCombos()` take `slots`.
   - Trends (`renderTrends()`): range (saved on the device) and nutrient (always opens on calories) feed `Logic.trendRange()`, `trendSummary()` and `weeklyTrend()`. Ranges end yesterday; only logged days count; days without a value for the nutrient are left out, never 0.
   - Combos: `Logic.commonCombos()` finds foods logged together (suggestions on Add and in Trends); `rankCombos()` orders saved ones. Saved from the basket or a suggestion; listed under Foods > Combos. A combo puts each food in the basket.
   - Recipes (`openRecipe()`): a food with `recipe: { servings, items }`, base 1 serving, per-serving numbers from `Logic.recipeFood()`. Ingredients are picked with the Add page in pick mode (no recipes as ingredients). Saving a food recalculates the recipes that use it (`refreshRecipes()`).
@@ -45,6 +46,7 @@ Rules that are easy to break:
 - Today's date comes from `Logic.localDateISO()`, never `toISOString()`.
 - Missing nutrients are `null`, never 0. Totals report how many items had a value.
 - Show an entry's name with `Logic.entryName()`, never `entry.food_name`. Never rebuild `food.units` from the form's rows alone: hidden units must survive (`Logic.planUnits()` keeps them).
+- Never save the group key `snacks` as an entry's slot: go through `Logic.slotToSave()`.
 - Never hard-delete: set `deleted_at`.
 - Row IDs come from `crypto.randomUUID()` on the device (imported rows use content hashes instead).
 - Never commit CSV exports or real food data (`*.csv` is gitignored). Test data must be invented, except tests that read the real CSV from a path outside the repo.

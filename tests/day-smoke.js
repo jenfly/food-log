@@ -11,7 +11,7 @@ const ROOT = path.join(__dirname, '..');
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 async function settle() { for (let i = 0; i < 8; i++) await tick(); }
 
-async function boot(seed) {
+async function boot(seed, opts = {}) {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/<script src="[^"]+"><\/script>/g, '');
   const dom = new JSDOM(html, { url: 'http://localhost:8000/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
@@ -25,6 +25,8 @@ async function boot(seed) {
   w.eval('window.__store = FoodDB.createStore(indexedDB, "smoke-' + Math.random() + '")');
   w.FoodDB.createStore = () => w.__store; // the app uses the seeded store
   await seed(w.Logic, w.__store);
+  w.localStorage.clear();
+  if (opts.snacks) w.localStorage.setItem('food-log-snack-view', opts.snacks);
   ['sync.js', 'importer.js', 'app.js'].forEach(load);
   await settle();
   const $ = (sel) => w.document.querySelector(sel);
@@ -904,6 +906,118 @@ test('no amount question when every nutrient is blank or 0', async () => {
   await h.editFood('f-broc', { qty: '10' });
   assert.ok(!t.$('#ask-layer'));
   assert.equal((await h.food('f-broc')).base_qty, 10);
+});
+
+/* ---------- snack view (Separate / Combined) ---------- */
+const bandKeys = ($$) => $$('#panel-day .band-add').map((b) => b.dataset.slot);
+const outboxSize = async (w) => (await w.__store.all('outbox')).length;
+
+test('Snacks view: Separate by default; the menu switches views without touching entries', async () => {
+  const { w, $, $$, click, entries, L } = await boot(async (L, store) => { await usualHistory(L, store); });
+  assert.deepEqual(bandKeys($$), [...L.SLOTS], 'no saved choice: six meals as before');
+  await click($('[data-action="day-prev"]'));
+  const total = $('#panel-day .summary b').textContent;
+  const before = JSON.stringify(await entries()), queued = await outboxSize(w);
+  await click($('#menu-btn'));
+  assert.equal($('[data-action="snack-view"].on').dataset.view, 'separate');
+  await click($('[data-action="snack-view"][data-view="combined"]'));
+  assert.deepEqual(bandKeys($$), ['breakfast', 'lunch', 'dinner', 'snacks']);
+  assert.deepEqual($$('#panel-day .band-name').map((b) => b.textContent), ['Breakfast', 'Lunch', 'Dinner', 'Snacks']);
+  assert.ok($('#menu-panel').classList.contains('open'), 'menu stays open');
+  assert.equal($('[data-action="snack-view"].on').dataset.view, 'combined');
+  assert.equal(w.localStorage.getItem('food-log-snack-view'), 'combined');
+  assert.equal($('#panel-day .summary b').textContent, total, 'same day total');
+  await click($('[data-action="snack-view"][data-view="separate"]'));
+  assert.deepEqual(bandKeys($$), [...L.SLOTS]);
+  assert.equal(JSON.stringify(await entries()), before, 'switching changes no entries');
+  assert.equal(await outboxSize(w), queued, 'and queues nothing to sync');
+});
+
+test('Combined (remembered): snacks show AM, PM, late in one section; empty day has one Snacks row', async () => {
+  const { $, $$, click } = await boot(async (L, store) => { await usualHistory(L, store); }, { snacks: 'combined' });
+  assert.deepEqual(bandKeys($$), ['breakfast', 'lunch', 'dinner', 'snacks'], 'choice read before the first draw');
+  assert.equal($$('#panel-day .empty-meal').length, 4, 'today has nothing: one empty row per meal');
+  await click($('[data-action="day-prev"]'));
+  const ids = $$('#panel-day [data-action="entry-open"]').map((r) => r.dataset.id);
+  assert.deepEqual(ids.slice(-3), ['h1-am_snack-0', 'h1-pm_snack-0', 'h1-late_snack-0']);
+  assert.equal($('#panel-day [data-action="meal-nutrition"][data-slot="snacks"]').textContent, String(105 + 140 + 220));
+  assert.equal($('#panel-day .summary b').textContent, '1,707');
+  await click($('#panel-day [data-action="meal-nutrition"][data-slot="snacks"]'));
+  assert.equal($('#sheet-root h2').textContent, 'Snacks');
+  assert.match($('#sheet-root').textContent, /3 foods/);
+});
+
+test('Combined: logging to Snacks saves PM snack; a late-snack basket logs as PM snack', async () => {
+  let ctx;
+  const { $, $$, click, entries, L } = await boot(async (L, store) => { ctx = await usualHistory(L, store); }, { snacks: 'combined' });
+  await click($('[data-action="add-open"][data-slot="snacks"]'));
+  assert.match($('#add-label').textContent, /^Snacks · /);
+  const top = $$('#add-list [data-action="add-food"]').slice(0, 3).map((r) => r.dataset.id).sort();
+  assert.deepEqual(top, ['f-banana', 'f-cookie', 'f-yogurt'], 'all three snack slots rank as snacks');
+  await click($('#add-list [data-id="f-cookie"]'));
+  await click($('#add-foot [data-action="basket-open"]'));
+  assert.equal($('#bk-slot').value, 'snacks');
+  assert.deepEqual($$('#bk-slot option').map((o) => o.textContent), ['Breakfast', 'Lunch', 'Dinner', 'Snacks']);
+  await click($('#bk-log'));
+  assert.match($('#toast').textContent, /Logged 1 food to Snacks/);
+  assert.deepEqual((await entries()).filter((e) => e.log_date === ctx.today).map((e) => e.slot), ['pm_snack']);
+  // A late-snack basket started in Separate, logged after switching to Combined
+  await click($('#menu-btn'));
+  await click($('[data-action="snack-view"][data-view="separate"]'));
+  await click($('#menu-btn'));
+  await click($('[data-action="add-open"][data-slot="late_snack"]'));
+  await click($('#add-list [data-id="f-banana"]'));
+  await click($('.searchbar [data-action="sheet-close"]'));
+  await click($('#menu-btn'));
+  await click($('[data-action="snack-view"][data-view="combined"]'));
+  await click($('#menu-btn'));
+  await click($('#basket-btn'));
+  assert.equal($('#bk-slot-label').textContent, 'Snacks');
+  await click($('#bk-log'));
+  const banana = (await entries()).find((e) => e.log_date === ctx.today && e.food_id === 'f-banana');
+  assert.equal(banana.slot, 'pm_snack');
+  // In Separate, both appear under PM snack
+  await click($('#menu-btn'));
+  await click($('[data-action="snack-view"][data-view="separate"]'));
+  const pm = $$('#panel-day .band-add').findIndex((b) => b.dataset.slot === 'pm_snack');
+  assert.ok(pm >= 0);
+  assert.equal($('#panel-day [data-action="meal-nutrition"][data-slot="pm_snack"]').textContent, String(220 + 105));
+  assert.ok((await entries()).every((e) => L.SLOTS.includes(e.slot)), 'never saved as "snacks"');
+});
+
+test('Combined: editing a snack keeps its slot; moving lunch to Snacks saves PM snack', async () => {
+  const { $, click, input, entries } = await boot(async (L, store) => { await usualHistory(L, store); }, { snacks: 'combined' });
+  await click($('[data-action="day-prev"]'));
+  for (const id of ['h1-am_snack-0', 'h1-late_snack-0']) {
+    await click($(`[data-action="entry-open"][data-id="${id}"]`));
+    assert.equal($('#en-slot').value, 'snacks');
+    await input($('#en-qty'), '2');
+    await click($('[data-action="entry-save"]'));
+    const e = (await entries()).find((x) => x.id === id);
+    assert.deepEqual([e.qty, e.slot], [2, id.split('-')[1]]);
+  }
+  await click($('[data-action="entry-open"][data-id="h1-lunch-1"]'));
+  await input($('#en-slot'), 'snacks', 'change');
+  await click($('[data-action="entry-save"]'));
+  assert.equal((await entries()).find((x) => x.id === 'h1-lunch-1').slot, 'pm_snack');
+});
+
+test('Combined: deleting Snacks undoes to the original slots; copying keeps the order shown', async () => {
+  let ctx;
+  const { $, $$, click, entries, L } = await boot(async (L, store) => { ctx = await usualHistory(L, store); }, { snacks: 'combined' });
+  const y = L.addDays(ctx.today, -1);
+  await click($('[data-action="day-prev"]'));
+  await click($('#panel-day [data-action="meal-copy"][data-slot="snacks"]'));
+  assert.equal($('#bk-slot').value, 'snacks');
+  assert.deepEqual($$('#bk-list .n').map((n) => n.textContent), ['banana', 'Greek yogurt', 'sugar cookie']);
+  await click($('.screen-head [data-action="sheet-close"]'));
+  const snacks = async () => (await entries()).filter((e) => e.log_date === y && L.SNACK_SLOTS.includes(e.slot));
+  await click($('#panel-day [data-action="meal-delete"][data-slot="snacks"]'));
+  assert.equal((await snacks()).length, 0);
+  assert.match($('#toast').textContent, /Deleted snacks/);
+  await click($('#toast [data-action="toast-action"]'));
+  assert.deepEqual((await snacks()).map((e) => e.id + ':' + e.slot).sort(),
+    ['h1-am_snack-0:am_snack', 'h1-late_snack-0:late_snack', 'h1-pm_snack-0:pm_snack']);
 });
 
 run().then(() => process.exit(process.exitCode || 0)); // the app keeps a sync timer running

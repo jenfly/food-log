@@ -56,6 +56,8 @@ svg{display:block;}
 .menu-title{font-size:12px;font-weight:600;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px;}
 .menu-line{font-size:13px;color:var(--ink-soft);margin:0 0 8px;line-height:1.4;overflow-wrap:anywhere;}
 .menu-line.err{color:var(--clay);}
+.menu-seg{display:flex;align-items:center;gap:12px;font-size:14px;color:var(--ink);}
+.menu-seg .seg{flex:1;margin:0;}
 
 .panel{display:none;}
 .panel.active{display:block;}

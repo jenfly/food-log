@@ -10,6 +10,8 @@
 
   var state = { foods: [], entries: [], combos: [] };
   var view = { tab: 'day', date: L.localDateISO(), foodQuery: '', showArchived: false, foodSort: 'used', foodsMode: 'foods' };
+  // Snacks as three meals or one (device only; read before the first draw so nothing flashes).
+  try { view.snacks = L.snackView(localStorage.getItem('food-log-snack-view')); } catch (e) { view.snacks = 'separate'; }
   try { var savedSort = localStorage.getItem('food-log-food-sort'); if (L.FOOD_SORTS.some(function (o) { return o[0] === savedSort; })) view.foodSort = savedSort; } catch (e) {}
   var basket = L.emptyBasket();
 
@@ -24,9 +26,14 @@
     // Placeholder for foods without a photo: a plain bowl (drawn for this app).
     bowl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h17a8.5 7 0 0 1-17 0z"/><path d="M9.5 16.5h5"/></svg>'
   };
+  // Meal picker options in the current snack view; values are group keys, `sel` a slot or group key.
   function slotOptions(sel) {
-    return L.SLOTS.map(function (s) { return '<option value="' + s + '"' + (s === sel ? ' selected' : '') + '>' + L.SLOT_LABELS[s] + '</option>'; }).join('');
+    var cur = group(sel);
+    return L.slotGroups(view.snacks).map(function (g) { return '<option value="' + g.key + '"' + (cur && g.key === cur.key ? ' selected' : '') + '>' + g.label + '</option>'; }).join('');
   }
+  // The Day screen group (meal) showing a slot or group key: { key, label, slots, saveAs }.
+  function group(slot) { return L.groupForSlot(slot, view.snacks); }
+  function slotLabel(slot) { var g = group(slot); return g ? g.label : ''; }
   // Options for a food's unit picker. A renamed (hidden) unit shows as its new name; a unit the
   // food doesn't have at all stays selected as its own option, so the picker always matches the item.
   function unitOptions(food, sel) {
@@ -79,9 +86,12 @@
   function foodById(id) { return state.foods.filter(function (f) { return f.id === id; })[0]; }
   function entryById(id) { return state.entries.filter(function (e) { return e.id === id; })[0]; }
   function foodsById() { var m = {}; state.foods.forEach(function (f) { m[f.id] = f; }); return m; }
+  // A day's entries in display order: all of them, or one meal (a slot or group key).
   function dayEntries(date, slot) {
-    var g = L.entriesForDay(state.entries, date);
-    return slot ? g[slot] : L.SLOTS.reduce(function (a, s) { return a.concat(g[s]); }, []);
+    var key = slot && group(slot) ? group(slot).key : null;
+    return L.dayGroups(state.entries, date, view.snacks).reduce(function (a, x) {
+      return !key || x.group.key === key ? a.concat(x.rows) : a;
+    }, []);
   }
 
   // Soft-delete entries, with undo.
@@ -229,17 +239,17 @@
   }
   function renderDay() {
     var today = L.localDateISO(), parts = L.dayParts(view.date, today);
-    var groups = L.entriesForDay(state.entries, view.date), by = foodsById();
+    var by = foodsById();
     var h = '<div class="daterow">' +
       '<button class="arrow" data-action="day-prev" aria-label="Previous day">' + ICON.left + '</button>' +
       '<div class="date">' + esc(parts.main) + '<small>' + esc(parts.sub) + '</small>' +
       '<input type="date" id="day-picker" value="' + view.date + '" aria-label="Pick a date"></div>' +
       '<button class="arrow" data-action="day-next" aria-label="Next day">' + ICON.right + '</button></div>' +
       '<button class="summary" data-action="day-nutrition"><b>' + L.fmtCal(L.sumNutrition(dayEntries(view.date)).calories) + '</b><span>calories</span></button>';
-    L.SLOTS.forEach(function (s) {
-      var rows = groups[s];
-      var inner = '<span class="band-name">' + L.SLOT_LABELS[s] + '</span>' +
-        '<button class="band-add" data-action="add-open" data-slot="' + s + '" aria-label="Add to ' + L.SLOT_LABELS[s] + '">' + ICON.plusCircle + '</button>' +
+    L.dayGroups(state.entries, view.date, view.snacks).forEach(function (x) {
+      var rows = x.rows, s = x.group.key, label = x.group.label;
+      var inner = '<span class="band-name">' + label + '</span>' +
+        '<button class="band-add" data-action="add-open" data-slot="' + s + '" aria-label="Add to ' + label + '">' + ICON.plusCircle + '</button>' +
         (rows.length ? '<button class="band-tot" data-action="meal-nutrition" data-slot="' + s + '">' + L.fmtCal(L.sumNutrition(rows).calories) + '</button>' : '');
       h += rows.length
         ? '<div class="band">' + swipeRow(actBtn('act-delete', 'Delete', 'meal-delete', 'data-slot="' + s + '"') + actBtn('act-copy', 'Copy', 'meal-copy', 'data-slot="' + s + '"'), inner) + '</div>'
@@ -364,7 +374,7 @@
   }
   function openMealNutrition(slot) {
     var items = dayEntries(view.date, slot);
-    showSheet('nutrition', '<h2>' + L.SLOT_LABELS[slot] + '</h2><p class="sheet-sub">' + esc(L.dayLabel(view.date, L.localDateISO())) + '</p>' +
+    showSheet('nutrition', '<h2>' + slotLabel(slot) + '</h2><p class="sheet-sub">' + esc(L.dayLabel(view.date, L.localDateISO())) + '</p>' +
       bigCal(L.sumNutrition(items).calories, plural(items.length, 'food')) + nutritionPanel(items) +
       '<div class="form-actions"><button class="btn-plain danger" data-action="meal-delete" data-slot="' + slot + '">Delete meal</button><span class="spacer"></span>' +
       '<button class="btn-plain" data-action="meal-copy" data-slot="' + slot + '">Copy</button>' +
@@ -406,7 +416,8 @@
   function saveEntry() {
     var d = editing && editing.draft;
     if (!d) { toast(parseFloat($('en-qty').value) > 0 ? 'Fix the unit first' : 'Enter an amount above 0'); return; }
-    var row = Object.assign({}, d, { slot: $('en-slot').value, log_date: $('en-date').value || d.log_date });
+    // A snack kept under Snacks keeps its own slot; a move into Snacks saves as PM snack.
+    var row = Object.assign({}, d, { slot: L.slotToSave($('en-slot').value, view.snacks, editing.entry.slot), log_date: $('en-date').value || d.log_date });
     var before = Object.assign({}, editing.entry);
     save('entries', [row]).then(function () {
       closeSheet(); render();
@@ -417,8 +428,10 @@
   /* add: one search list, recent and frequent first; tapping a food puts it in the basket */
   var adding = null;
   // pick: choosing a recipe ingredient instead of filling the basket (no combos, no recipes, no basket).
+  // slot: a slot or group key; adding.slot is the group key in the current view.
   function openAdd(slot, pick) {
-    adding = { slot: slot, query: '', added: {}, pick: !!pick };
+    var g = slot ? group(slot) : null;
+    adding = { slot: g ? g.key : null, slots: g ? g.slots : [], query: '', added: {}, pick: !!pick };
     showSheet('add', '<div class="searchbar' + (pick ? ' picking' : '') + '"><button class="ibtn" data-action="' + (pick ? 'add-back' : 'sheet-close') + '" aria-label="Back">' + ICON.left + '</button>' +
       '<div class="search-box">' + ICON.search + '<input type="search" id="add-search" aria-label="Search foods" autocomplete="off"></div>' +
       (pick ? '' : '<button class="ibtn" data-action="basket-open" aria-label="Basket">' + ICON.basket + '<span class="badge" id="add-count"></span></button>') + '</div>' +
@@ -427,12 +440,12 @@
     renderAddList(); if (!pick) renderAddFoot();
   }
   function renderAddList() {
-    var foods = L.rankFoods(state.foods, state.entries, { slot: adding.slot, today: L.localDateISO(), query: adding.query });
+    var foods = L.rankFoods(state.foods, state.entries, { slots: adding.slots, today: L.localDateISO(), query: adding.query });
     if (adding.pick) {
       foods = foods.filter(function (f) { return !f.recipe && f.id !== (recipeDraft && recipeDraft.id); });
       $('add-label').textContent = adding.query ? 'Matching foods' : 'Choose an ingredient';
     } else {
-      $('add-label').textContent = L.SLOT_LABELS[adding.slot] + (adding.query ? ' · matching foods' : ' · usual foods first');
+      $('add-label').textContent = slotLabel(adding.slot) + (adding.query ? ' · matching foods' : ' · usual foods first');
       renderAddCombos();
     }
     $('add-list').innerHTML = foods.length ? foods.map(function (f) {
@@ -442,6 +455,8 @@
     }).join('') : '<p class="empty-note">No matching foods</p>';
     fillThumbs($('add-list'));
   }
+  // The slot new foods from Add go in: the meal's saved slot (Snacks saves as PM snack).
+  function addingSlot() { return adding && adding.slot ? L.slotToSave(adding.slot, view.snacks) : null; }
   function basketTotal() {
     return L.basketLines(basket, foodsById()).reduce(function (s, l) { return s + (l.scaled ? l.scaled.calories : 0); }, 0);
   }
@@ -456,7 +471,7 @@
     if (adding.pick) { pickIngredient(f); return; }
     var last = L.lastUsed(state.entries, f);
     setBasket(L.basketAdd(basket, [{ key: uuid(), food_id: f.id, qty: last.qty, unit: last.unit }],
-      { kind: 'new', slot: adding.slot, viewDate: view.date, today: L.localDateISO(), nowSlot: L.slotNow() }));
+      { kind: 'new', slot: addingSlot(), viewDate: view.date, today: L.localDateISO(), nowSlot: L.slotNow() }));
     adding.added[f.id] = true;
     var row = document.querySelector('#add-list [data-id="' + CSS.escape(id) + '"]');
     if (row) row.classList.add('added');
@@ -490,7 +505,7 @@
   }
   function renderWhen() {
     $('bk-date-label').textContent = L.dayLabel(basket.date, L.localDateISO());
-    $('bk-slot-label').textContent = L.SLOT_LABELS[basket.slot];
+    $('bk-slot-label').textContent = slotLabel(basket.slot);
   }
   function renderBasketList() {
     var lines = L.basketLines(basket, foodsById());
@@ -560,15 +575,17 @@
     showSheet('nutrition', '<h2>Basket</h2>' + bigCal(L.sumNutrition(items).calories, plural(items.length, 'food')) + nutritionPanel(items) +
       '<div class="form-actions"><button class="btn-primary" data-action="basket-open">Back to basket</button></div>');
   }
+  // The slot is decided now, in the view in use: in Combined any snack logs as PM snack.
   function logBasket() {
     var b = basket;
-    var entries = L.basketToEntries(b, foodsById(), uuid);
+    var g = group(b.slot);
+    var entries = L.basketToEntries(Object.assign({}, b, { slot: L.slotToSave(g ? g.key : b.slot, view.snacks) }), foodsById(), uuid);
     save('entries', entries).then(function () {
       setBasket(L.emptyBasket());
       closeSheet();
       view.date = b.date;
       setTab('day');
-      toast('Logged ' + plural(entries.length, 'food') + ' to ' + L.SLOT_LABELS[b.slot], { label: 'Undo', fn: function () {
+      toast('Logged ' + plural(entries.length, 'food') + ' to ' + (g ? g.label : ''), { label: 'Undo', fn: function () {
         var now = new Date().toISOString();
         save('entries', entries.map(function (e) { return Object.assign({}, e, { deleted_at: now }); })).then(function () {
           setBasket(b); render();
@@ -1145,14 +1162,18 @@
     return '<div class="item plain combo-item' + (cls ? ' ' + cls : '') + '" ' + attrs + '><div class="main"><div class="n">' + name + '</div>' +
       '<div class="s">' + esc(sub) + '</div></div><div class="k' + (extra ? ' tight' : '') + '">' + L.fmtCal(cal) + '</div>' + (extra || '') + '</div>';
   }
-  function slotWord(slot) { return slot === 'am_snack' || slot === 'pm_snack' ? L.SLOT_LABELS[slot].replace('snack', 'snacks') : L.SLOT_LABELS[slot].toLowerCase(); }
+  function slotWord(slot) {
+    var g = group(slot);
+    if (g && g.key === 'snacks') return 'snacks';
+    return slot === 'am_snack' || slot === 'pm_snack' ? L.SLOT_LABELS[slot].replace('snack', 'snacks') : L.SLOT_LABELS[slot].toLowerCase();
+  }
 
   // Add page: saved combos for this meal, then up to two suggestions that aren't saved yet.
   function renderAddCombos() {
-    var saved = L.rankCombos(state.combos, state.entries, { slot: adding.slot, today: L.localDateISO(), query: adding.query });
+    var saved = L.rankCombos(state.combos, state.entries, { slots: adding.slots, today: L.localDateISO(), query: adding.query });
     if (!adding.query) saved = saved.slice(0, 4);
     var keys = savedByKey(), sugg = adding.query ? [] : usableSuggestions().filter(function (g) {
-      return g.slot === adding.slot && !keys[g.key];
+      return adding.slots.indexOf(g.slot) !== -1 && !keys[g.key];
     }).slice(0, 2);
     var h = saved.map(function (c) {
       return comboRow(esc(c.name), itemsNames(c.items).join(' · '), itemsCal(c.items), 'data-action="add-combo" data-id="' + esc(c.id) + '"', '', adding.added['c:' + c.id] ? 'added' : '');
@@ -1165,7 +1186,7 @@
   }
   function addItems(items, mark) {
     setBasket(L.basketAdd(basket, items.map(function (it) { return { key: uuid(), food_id: it.food_id, qty: it.qty, unit: it.unit }; }),
-      { kind: 'new', slot: adding ? adding.slot : null, viewDate: view.date, today: L.localDateISO(), nowSlot: L.slotNow() }));
+      { kind: 'new', slot: addingSlot(), viewDate: view.date, today: L.localDateISO(), nowSlot: L.slotNow() }));
     if (adding && mark) { adding.added[mark] = true; renderAddCombos(); renderAddFoot(); }
   }
   function usableItems(items) {
@@ -1561,7 +1582,11 @@
       h += '<button class="btn-primary btn-block" data-action="sign-in">Sign in with Google</button>' +
         '<p class="menu-line" style="margin:8px 0 0">Same account as Meal Planner, Journal and Well Tended.</p>';
     }
-    h += '</div><div class="menu-section"><p class="menu-title">Data</p>' +
+    h += '</div><div class="menu-section"><p class="menu-title">Day view</p>' +
+      '<div class="menu-seg"><span>Snacks</span><div class="seg" role="group" aria-label="Snacks">' + [['separate', 'Separate'], ['combined', 'Combined']].map(function (o) {
+        return '<button data-action="snack-view" data-view="' + o[0] + '"' + (o[0] === view.snacks ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + o[1] + '</button>';
+      }).join('') + '</div></div>' +
+      '</div><div class="menu-section"><p class="menu-title">Data</p>' +
       '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button>' +
       '<button class="btn-plain btn-block" data-action="export-json">Export JSON backup</button>' +
       '<button class="btn-plain btn-block" data-action="export-csv">Export entries CSV</button>' +
@@ -1571,6 +1596,13 @@
         (repairReport.ask.length ? 'Units to check (open in Foods): ' + esc(repairReport.ask.join(', ')) + '.' : '') + '</p>' : '') + '</div>' +
       '<p class="menu-line" id="app-version" style="margin:12px 0 0;font-size:11px">' + esc(appVersion) + '</p>';
     $('menu-panel').innerHTML = h;
+  }
+  // Display only: changes no entries. The menu stays open and the page keeps its scroll position.
+  function setSnackView(v) {
+    view.snacks = L.snackView(v);
+    try { localStorage.setItem('food-log-snack-view', view.snacks); } catch (e) {}
+    renderMenu();
+    if (view.tab === 'day') { var y = window.scrollY; renderDay(); if (window.scrollY !== y) window.scrollTo(0, y); }
   }
   function toggleMenu(open) {
     var p = $('menu-panel');
@@ -1609,7 +1641,7 @@
     else if (a === 'meal-copy') { var mc = dayEntries(view.date, el.dataset.slot); if (mc.length) copyToBasket(mc); }
     else if (a === 'meal-delete') {
       var md = dayEntries(view.date, el.dataset.slot);
-      if (md.length) { if (sheetKind) closeSheet(); deleteEntries(md, L.SLOT_LABELS[el.dataset.slot].toLowerCase()); }
+      if (md.length) { if (sheetKind) closeSheet(); deleteEntries(md, slotLabel(el.dataset.slot).toLowerCase()); }
     }
     else if (a === 'entry-open') openEntry(el.dataset.id);
     else if (a === 'entry-copy') { var ec = entryById(el.dataset.id); if (ec) copyToBasket([ec]); }
@@ -1677,6 +1709,7 @@
     }
     else if (a === 'toggle-archived') { ev.preventDefault(); view.showArchived = !view.showArchived; renderFoods(); }
     else if (a === 'sign-in') Sync.signIn().catch(function () { toast('Could not start sign-in'); });
+    else if (a === 'snack-view') setSnackView(el.dataset.view);
     else if (a === 'sign-out') { Sync.signOut(); renderMenu(); }
     else if (a === 'sync-now') Sync.syncNow();
     else if (a === 'import-pick') { var fi = $('import-file'); fi.value = ''; fi.click(); }
@@ -1738,7 +1771,7 @@
     else if (t.id === 'trend-key') { trend.key = t.value; renderTrends(); }
     else if ((t.id === 'trend-from' || t.id === 'trend-to') && t.value) { trend.custom[t.id === 'trend-from' ? 'from' : 'to'] = t.value; renderTrends(); }
     else if (t.id === 'bk-date' && t.value) { setBasket(Object.assign({}, basket, { date: t.value })); renderWhen(); }
-    else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: t.value })); renderWhen(); }
+    else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: L.slotToSave(t.value, view.snacks, basket.slot) })); renderWhen(); }
     else if (t.dataset && t.dataset.bkUnit) { editBasketItem(t.dataset.bkUnit, { unit: t.value }); renderBasketList(); }
     else if (t.dataset && t.dataset.cu && comboDraft) { t.previousElementSibling.textContent = t.value; editComboDraft(t.dataset.cu, { unit: t.value }); }
     else if (t.dataset && t.dataset.rfUnit && recipeDraft) {
