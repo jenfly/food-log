@@ -215,6 +215,35 @@ test('parsePasteFood: alt units, blanks for missing fields, bad JSON, several fo
   assert.deepEqual(two.missing, ['amount', 'unit', 'calories']);
 });
 
+test('parsePasteFood v2: every valid, distinct unit comes through', () => {
+  const r = L.parsePasteFood(JSON.stringify({ v: 2, name: 'Lentil soup', brand: 'Invented Co', serving_qty: 150, serving_unit: 'g',
+    units: [
+      { qty: 0.75, unit: 'cup', equals: 150 },
+      { qty: 150, unit: ' G ', equals: 150 },
+      { qty: 1, unit: 'box', equals: 300 },
+      { qty: 1, unit: 'Cup', equals: 140 },
+      { qty: 0, unit: 'spoon', equals: 10 },
+      { qty: 1, unit: '', equals: 10 }
+    ],
+    calories: 160, source: 'label_photo', notes: null }));
+  assert.equal(r.warning, null);
+  assert.deepEqual(r.missing, []);
+  assert.deepEqual(r.food.units, [
+    { unit: 'cup', factor: 200, qty: 0.75, base: 150 },
+    { unit: 'box', factor: 300, qty: 1, base: 300 }
+  ]);
+  const f = L.makeFood('s', r.food);
+  assert.equal(Math.round(L.makeEntry('e', f, 1, 'cup', '2026-12-16', 'lunch').calories * 100) / 100, 213.33, '1 cup = 200 g');
+  assert.deepEqual(L.parsePasteFood('{"v":2,"name":"a","serving_qty":1,"serving_unit":"g","units":"cup"}').food.units, [], 'units not a list');
+  const both = L.parsePasteFood(JSON.stringify({ v: 2, name: 'Crackers', serving_qty: 20, serving_unit: 'g',
+    units: [{ qty: 3, unit: 'crackers', equals: 20 }, { qty: 1, unit: 'box', equals: 200 }], alt_qty: 4, alt_unit: 'Crackers', calories: 90 }));
+  assert.deepEqual(both.food.units.map(u => u.unit), ['crackers', 'box'], 'alt pair used too, minus duplicates');
+  const alt = L.parsePasteFood(JSON.stringify({ v: 1, name: 'Crackers', serving_qty: 20, serving_unit: 'g',
+    units: [{ qty: 1, unit: 'box', equals: 200 }], alt_qty: 3, alt_unit: 'crackers', calories: 90 }));
+  assert.deepEqual(alt.food.units.map(u => u.unit), ['box', 'crackers']);
+  assert.ok(L.parsePasteFood('{"v":3,"name":"x"}').warning.includes('"v": 2'));
+});
+
 test('sameFood matches name and brand, ignoring case and spacing', () => {
   const fs = [fd('a', 'Spinach, Thin Crust Pizza', { brand: 'Dr.Oetker' }), fd('b', 'banana'),
     Object.assign(fd('c', 'gone'), { deleted_at: '2026-01-01' })];

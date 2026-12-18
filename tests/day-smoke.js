@@ -236,6 +236,35 @@ test('stage 4: the pasted pizza saves correctly and half a pizza logs as 450 cal
   assert.deepEqual([e.qty, e.unit, e.calories, e.nutrients.protein_g, e.log_date], [0.5, 'pizza', 450, 14, ctx.today]);
 });
 
+test('a v2 paste shows every unit as a row, saves them, and the unit picker offers them all', async () => {
+  const { $, $$, click, input, entries, w } = await boot(async (L, store) => { await usualHistory(L, store); });
+  await click($('[data-tab="foods"]'));
+  await click($('[data-action="food-new"]')); await click($('[data-action="new-food"]'));
+  await input($('#ff-paste'), JSON.stringify({ v: 2, name: 'Lentil soup', brand: 'Invented Co', serving_qty: 150, serving_unit: 'g',
+    units: [{ qty: 1, unit: 'serving', equals: 150 }, { qty: 0.75, unit: 'cup', equals: 150 }, { qty: 1, unit: 'box', equals: 300 },
+      { qty: 150, unit: 'g', equals: 150 }, { qty: 1, unit: 'CUP', equals: 140 }],
+    calories: 160, protein_g: 9, source: 'label_photo', notes: null }));
+  assert.equal($('#ff-notice').textContent, '', 'no warning for v: 2');
+  assert.deepEqual($$('#ff-units .ff-unit-row').map((r) => [r.querySelector('.u-qty').value, r.querySelector('.u-name').value,
+    r.querySelector('.u-bqty').value, r.querySelector('.u-base').textContent]),
+    [['1', 'serving', '150', 'g'], ['0.75', 'cup', '150', 'g'], ['1', 'box', '300', 'g']]);
+  await click($('.screen-foot [type="submit"]'));
+  const soup = (await w.__store.all('foods')).find((f) => f.name === 'Lentil soup');
+  assert.deepEqual(soup.units, [{ unit: 'serving', factor: 150, qty: 1, base: 150 }, { unit: 'cup', factor: 200, qty: 0.75, base: 150 },
+    { unit: 'box', factor: 300, qty: 1, base: 300 }]);
+  await click($('[data-tab="day"]'));
+  await click($('[data-action="add-open"][data-slot="lunch"]'));
+  await input($('#add-search'), 'lentil');
+  await click($(`#add-list [data-id="${soup.id}"]`));
+  await click($('#add-foot [data-action="basket-open"]'));
+  assert.deepEqual([...$('[data-bk-unit]').options].map((o) => o.value), ['g', 'serving', 'cup', 'box']);
+  await input($('[data-bk-unit]'), 'cup', 'change');
+  await input($('[data-bk-qty]'), '1');
+  await click($('#bk-log'));
+  const e = (await entries()).find((x) => x.food_id === soup.id);
+  assert.deepEqual([e.qty, e.unit, Math.round(e.calories * 100) / 100, e.nutrients.protein_g], [1, 'cup', 213.33, 12]);
+});
+
 test('pasting a food that exists offers to update it; bad JSON keeps the text', async () => {
   const { $, click, input, w } = await boot(async (L, store) => { await usualHistory(L, store); });
   await click($('[data-tab="foods"]'));

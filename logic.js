@@ -751,8 +751,20 @@
     var unit = toText(data.serving_unit), altUnit = toText(data.alt_unit);
     var nutrients = {};
     NUTRIENT_KEYS.forEach(function (k) { nutrients[k] = toNum(data[k]); });
-    var units = [];
-    if (qty > 0 && altQty > 0 && altUnit && altUnit !== unit) units.push(unitFromPair(altUnit, altQty, qty));
+    // v2: a units list of { qty, unit, equals } ("qty unit = equals serving_unit"); v1: alt_qty/alt_unit.
+    // Skip the serving unit itself and later duplicates (case and spacing ignored).
+    var units = [], seen = {};
+    var addUnit = function (name, q, base) {
+      var key = String(name || '').trim().toLowerCase();
+      if (!(q > 0) || !(base > 0) || !name || seen[key]) return;
+      seen[key] = true;
+      units.push(unitFromPair(name, q, base));
+    };
+    seen[String(unit || '').trim().toLowerCase()] = true;
+    if (Array.isArray(data.units)) data.units.forEach(function (u) {
+      if (u && typeof u === 'object') addUnit(toText(u.unit), toNum(u.qty), toNum(u.equals));
+    });
+    addUnit(altUnit, altQty, qty);
     var food = {
       name: toText(data.name), brand: toText(data.brand), base_qty: qty > 0 ? qty : null, base_unit: unit,
       calories: toNum(data.calories), nutrients: nutrients, units: units,
@@ -764,7 +776,7 @@
     if (!food.base_unit) missing.push('unit');
     if (food.calories === null || food.calories < 0) { food.calories = null; missing.push('calories'); }
     return { food: food, notes: toText(data.notes), missing: missing, count: count,
-      warning: data.v === 1 ? null : 'This doesn’t say "v": 1, so check every field' };
+      warning: data.v === 1 || data.v === 2 ? null : 'This doesn’t say "v": 1 or "v": 2, so check every field' };
   }
 
   // A live food with the same name and brand (case and spacing ignored), or null.
