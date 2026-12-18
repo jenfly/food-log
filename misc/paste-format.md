@@ -39,6 +39,7 @@ One JSON block describes one food, whether it came from a Track screenshot or a 
 - `v` should be 1 or 2. Anything else still fills the form, with a warning to check every field.
 - Fill an editable form, showing `notes` if present. Save only when the form is confirmed.
 - If a food with the same name and brand exists, offer to update it instead of adding a second one.
+- Pasted onto an existing food (Edit food > Paste from label): fill amount, unit, calories and every nutrient (`null` becomes blank), and set the food's `source`. Keep the food's name and brand; if the pasted ones differ, show them with a button to use them instead. Keep the food's unit rows, add each pasted unit whose name isn't there (case ignored), and update a row with the same name but different amounts. Drop a row named like the new main unit. Hidden units are untouched. No duplicate notice. Saving uses the normal path (`Logic.planUnits()` asks about a changed main unit only if it's used; recipes recalculate). Past entries keep the numbers they were logged with, and the notice says so.
 
 ## Claude Project instructions
 

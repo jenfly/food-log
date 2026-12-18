@@ -758,12 +758,9 @@
     var h = '<div class="screen-head"><button class="ibtn" data-action="sheet-close" aria-label="Close">' + ICON.close + '</button>' +
       '<h2 id="ff-title">' + (food ? 'Edit food' : 'New food') + '</h2></div>' +
       '<form id="food-form" class="screen-body ff" autocomplete="off" novalidate>';
-    if (!food) {
-      h += '<div class="ff-paste"><label for="ff-paste">Paste from Food label reader</label>' +
-        '<textarea id="ff-paste" rows="3" spellcheck="false"></textarea>' +
-        '<div class="ff-paste-row"><button type="button" class="btn-plain" data-action="paste-clipboard">Paste</button>' +
-        '<span id="ff-paste-msg"></span></div></div>';
-    }
+    // New foods show the paste box; an existing food (not a recipe) has a link that opens it.
+    if (!food) h += pasteBoxHTML();
+    else if (!food.recipe) h += '<div id="ff-paste-slot"><button type="button" class="link ff-paste-link" data-action="ff-open-paste">Paste from label</button></div>';
     h += '<div id="ff-notice"></div>' + photoRowHTML() + '<div class="ff-main">' +
       '<div class="field"><label for="ff-name">Name</label><input type="text" id="ff-name" value="' + esc(f.name) + '"></div>' +
       '<div class="field"><label for="ff-brand">Brand</label><input type="text" id="ff-brand" value="' + esc(f.brand || '') + '"></div>' +
@@ -791,6 +788,17 @@
     // Only visible units are rows; hidden (renamed) units stay on the food when it is saved.
     renderUnitRows((f.units || []).filter(function (u) { return !u.renamed_to; }).map(function (u) { return Object.assign({}, u, { orig: u.unit }); }));
     renderPhotoRow();
+  }
+  function pasteBoxHTML() {
+    return '<div class="ff-paste"><label for="ff-paste">Paste from Food label reader</label>' +
+      '<textarea id="ff-paste" rows="3" spellcheck="false"></textarea>' +
+      '<div class="ff-paste-row"><button type="button" class="btn-plain" data-action="paste-clipboard">Paste</button>' +
+      '<span id="ff-paste-msg"></span></div></div>';
+  }
+  function openPasteBox() {
+    var slot = $('ff-paste-slot'); if (!slot) return;
+    slot.innerHTML = pasteBoxHTML();
+    $('ff-paste').focus();
   }
   /* Other units: "[qty] [unit] = [base] <main unit>". Amounts show rounded to 2 decimals; each row
      remembers its saved factor (foodDraft.rows), so a row that isn't edited keeps it exactly. */
@@ -875,6 +883,7 @@
     var r = L.parsePasteFood(text);
     if (r.error) { msg.textContent = r.error; msg.className = 'err'; return; }
     var f = r.food;
+    if (foodDraft.editing) { pasteOntoFood(r); return; }
     $('ff-name').value = f.name || ''; $('ff-brand').value = f.brand || '';
     setNum('ff-qty', f.base_qty); $('ff-unit').value = f.base_unit || ''; setNum('ff-cal', f.calories);
     L.NUTRIENT_KEYS.forEach(function (k) { setNum('ff-n-' + k, f.nutrients[k]); });
@@ -889,6 +898,51 @@
     var existing = L.sameFood(state.foods, f.name, f.brand);
     setNotice((notes.length ? '<div class="ff-note">' + notes.map(function (n) { return '<p>' + esc(n) + '</p>'; }).join('') + '</div>' : '') +
       (existing ? dupNotice(existing) : ''));
+  }
+  /* A label pasted onto the food being edited (misc/paste-format.md): amount, unit, calories and
+     nutrients are replaced; name and brand stay (the notice offers the label's). Unit rows stay;
+     pasted units are added, or update the row with the same name (case ignored). A row named like
+     the new main unit goes. Hidden units are untouched; Save settles a changed main unit. */
+  function pasteOntoFood(r) {
+    var f = r.food, key = function (s) { return String(s || '').trim().toLowerCase().replace(/\s+/g, ' '); };
+    setNum('ff-qty', f.base_qty); $('ff-unit').value = f.base_unit || ''; setNum('ff-cal', f.calories);
+    L.NUTRIENT_KEYS.forEach(function (k) { setNum('ff-n-' + k, f.nutrients[k]); });
+    var rows = {};
+    Array.prototype.forEach.call(document.querySelectorAll('#ff-units .ff-unit-row'), function (el) {
+      var k = key(el.querySelector('.u-name').value);
+      if (k && k === key(f.base_unit)) el.remove();
+      else if (k && !rows[k]) rows[k] = el;
+    });
+    f.units.forEach(function (u) {
+      var el = rows[key(u.unit)];
+      if (!el) { $('ff-units').insertAdjacentHTML('beforeend', unitRowHTML(u)); return; }
+      var p = L.unitPair(u), q = shown(p.qty), b = shown(p.base), x = foodDraft.rows[el.dataset.k];
+      if (x && x.unit && x.q === el.querySelector('.u-qty').value.trim() && x.b === el.querySelector('.u-bqty').value.trim() &&
+          Math.abs(x.unit.factor - u.factor) <= 1e-9 * u.factor) return; // same amounts: leave the row exactly as saved
+      el.querySelector('.u-qty').value = q; el.querySelector('.u-bqty').value = b;
+      foodDraft.rows[el.dataset.k] = { q: q, b: b, unit: u };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#ff-units .u-base'), function (b) { b.textContent = $('ff-unit').value.trim(); });
+    foodDraft.source = f.source;
+    foodDraft.label = { name: f.name, brand: f.brand };
+    var msg = $('ff-paste-msg');
+    msg.className = '';
+    msg.textContent = 'Filled in from the label' + (r.count > 1 ? ' (the first of ' + r.count + ' foods)' : '') + '. Check it, then Save.';
+    var notes = ['Days already logged keep their old numbers.'];
+    var missing = r.missing.filter(function (m) { return m !== 'name'; });
+    if (missing.length) notes.push('Fill in ' + missing.join(', ') + '.');
+    if (r.warning) notes.push(r.warning + '.');
+    if (r.notes) notes.push('Notes: ' + r.notes);
+    var differs = (f.name && key(f.name) !== key($('ff-name').value)) || (f.brand && key(f.brand) !== key($('ff-brand').value));
+    setNotice('<div class="ff-note">' + notes.map(function (n) { return '<p>' + esc(n) + '</p>'; }).join('') + '</div>' +
+      (differs ? '<div class="ff-note dup" id="ff-label-name"><p>Label says: <b>' + esc([f.name, f.brand].filter(Boolean).join(', ')) + '</b></p>' +
+        '<div class="form-actions" style="justify-content:flex-start"><button type="button" class="btn-plain" data-action="ff-use-label">Use these</button></div></div>' : ''));
+  }
+  function useLabelName() {
+    var l = foodDraft && foodDraft.label; if (!l) return;
+    if (l.name) $('ff-name').value = l.name;
+    if (l.brand) $('ff-brand').value = l.brand;
+    var n = $('ff-label-name'); if (n) n.remove();
   }
   // answers: what the unit questions were answered with so far (Logic.planUnits).
   function submitFoodForm(answers) {
@@ -1715,6 +1769,8 @@
     else if (a === 'export-json') { toggleMenu(false); exportJSON(); }
     else if (a === 'export-csv') { toggleMenu(false); exportCSV(); }
     else if (a === 'paste-clipboard') pasteFromClipboard();
+    else if (a === 'ff-open-paste') openPasteBox();
+    else if (a === 'ff-use-label') useLabelName();
     else if (a === 'photo-pick') { var pf = $('photo-file'); pf.value = ''; pf.click(); }
     else if (a === 'photo-remove') { var pd = photoDraft(), was = pd && pd.thumb; setDraftThumb(null); if (was) toast('Photo removed', { label: 'Undo', fn: function () { if (photoDraft() === pd) setDraftThumb(was); } }); }
     else if (a === 'ff-add-unit') addUnitRow();

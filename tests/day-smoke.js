@@ -752,6 +752,78 @@ test('unit question uses the same two-amount layout: 20 floret = 1 head', async 
   assert.deepEqual(f.units, [{ unit: 'floret', factor: 0.05, qty: 20, base: 1 }]);
 });
 
+/* ---------- pasting a label onto an existing food (misc/paste-format.md) ---------- */
+async function pizzaHistory(L, store) {
+  const today = L.localDateISO();
+  const pz = L.makeFood('f-pz', { name: 'Thin crust pizza', brand: 'Invented Co', base_qty: 1, base_unit: 'pizza', calories: 880,
+    nutrients: { protein_g: 30, sodium_mg: 1300, fiber_g: 6 },
+    units: [{ unit: 'slice', factor: 0.125 }, { unit: 'half', factor: 0.5 }, { unit: 'slices', factor: 0.125, renamed_to: 'slice' }] });
+  await store.putLocal('foods', [pz]);
+  await store.putLocal('entries', [L.makeEntry('p1', pz, 0.5, 'pizza', L.addDays(today, -2), 'dinner', '2026-01-01T00:00:00Z'),
+    L.makeEntry('p2', pz, 2, 'slice', L.addDays(today, -1), 'lunch', '2026-01-01T00:00:01Z')]);
+}
+const PIZZA_LABEL = JSON.stringify({ v: 2, name: 'Spinach thin crust pizza', brand: 'Invented Co', serving_qty: 100, serving_unit: 'g',
+  units: [{ qty: 1, unit: 'Slice', equals: 55 }, { qty: 1, unit: 'serving', equals: 110 }],
+  calories: 210, protein_g: 8, sodium_mg: 310, fiber_g: null, carbs_g: 24, source: 'label_photo', notes: null });
+
+test('Edit food: Paste from label is a link that opens the box; New food shows the box straight away', async () => {
+  const t = await boot(pizzaHistory);
+  await t.click(t.$('.tab[data-tab="foods"]'));
+  await t.click(t.$('[data-action="food-open"][data-id="f-pz"]'));
+  assert.ok(t.$('[data-action="ff-open-paste"]'), 'the link');
+  assert.ok(!t.$('#ff-paste'), 'no box yet');
+  await t.click(t.$('[data-action="ff-open-paste"]'));
+  assert.ok(t.$('#ff-paste'), 'the box');
+  assert.equal(t.w.document.activeElement, t.$('#ff-paste'), 'focused');
+  assert.ok(!t.$('[data-action="ff-open-paste"]'), 'the link is hidden while the box is open');
+  // "Use these" takes the label's name and brand
+  await t.input(t.$('#ff-paste'), PIZZA_LABEL);
+  assert.match(t.$('#ff-notice').textContent, /Label says: Spinach thin crust pizza, Invented Co/);
+  await t.click(t.$('[data-action="ff-use-label"]'));
+  assert.equal(t.$('#ff-name').value, 'Spinach thin crust pizza');
+  assert.ok(!t.$('[data-action="ff-use-label"]'));
+  // Reopening starts with the box hidden again
+  await t.click(t.$('[data-action="sheet-close"]'));
+  await t.click(t.$('[data-action="food-open"][data-id="f-pz"]'));
+  assert.ok(t.$('[data-action="ff-open-paste"]') && !t.$('#ff-paste'));
+  await t.click(t.$('[data-action="sheet-close"]'));
+  await t.click(t.$('[data-action="food-new"]')); await t.click(t.$('[data-action="new-food"]'));
+  assert.ok(t.$('#ff-paste'), 'New food: the box straight away');
+  assert.ok(!t.$('[data-action="ff-open-paste"]'));
+});
+
+test('a label pasted onto an existing food: name kept, nutrients replaced, units kept and added, main unit asked, entries unchanged', async () => {
+  const t = await boot(pizzaHistory);
+  const h = smokeHelpers(t), before = JSON.stringify(await t.entries());
+  await t.click(t.$('.tab[data-tab="foods"]'));
+  await t.click(t.$('[data-action="food-open"][data-id="f-pz"]'));
+  await t.click(t.$('[data-action="ff-open-paste"]'));
+  await t.input(t.$('#ff-paste'), PIZZA_LABEL);
+  assert.equal(t.$('#ff-paste-msg').textContent, 'Filled in from the label. Check it, then Save.');
+  assert.match(t.$('#ff-notice').textContent, /Days already logged keep their old numbers/);
+  assert.match(t.$('#ff-notice').textContent, /Label says: Spinach thin crust pizza, Invented Co/);
+  assert.ok(!t.$('[data-action="ff-update-existing"]'), 'no duplicate notice');
+  assert.deepEqual([t.$('#ff-name').value, t.$('#ff-brand').value, t.$('#ff-qty').value, t.$('#ff-unit').value, t.$('#ff-cal').value],
+    ['Thin crust pizza', 'Invented Co', '100', 'g', '210']);
+  assert.deepEqual([nut(t, 'protein_g'), nut(t, 'fiber_g'), nut(t, 'carbs_g')], ['8', '', '24'], 'a null nutrient becomes blank');
+  assert.deepEqual(t.$$('#ff-units .ff-unit-row').map((r) => [r.querySelector('.u-qty').value, r.querySelector('.u-name').value,
+    r.querySelector('.u-bqty').value, r.querySelector('.u-base').textContent]),
+    [['1', 'slice', '55', 'g'], ['2', 'half', '1', 'g'], ['1', 'serving', '110', 'g']], 'slice updated (case ignored), half kept, serving added');
+  await h.submit('food-form');
+  assert.ok(t.$('#ask-layer'), 'asks about pizza');
+  assert.match(t.$('#ask-title').textContent, /pizza to g/);
+  await t.input(t.$('#ask-q'), '1'); await t.input(t.$('#ask-x'), '440');
+  await t.click(t.$('[data-action="ask-ok"]'));
+  assert.ok(!t.$('#ask-layer'));
+  const f = await h.food('f-pz');
+  assert.deepEqual([f.name, f.brand, f.base_qty, f.base_unit, f.calories, f.source], ['Thin crust pizza', 'Invented Co', 100, 'g', 210, 'label_photo']);
+  assert.deepEqual([f.nutrients.protein_g, f.nutrients.sodium_mg, f.nutrients.fiber_g, f.nutrients.carbs_g], [8, 310, null, 24]);
+  assert.deepEqual(f.units, [{ unit: 'slice', factor: 55, qty: 1, base: 55 }, { unit: 'half', factor: 220 },
+    { unit: 'serving', factor: 110, qty: 1, base: 110 }, { unit: 'pizza', factor: 440, qty: 1, base: 440 },
+    { unit: 'slices', factor: 55, renamed_to: 'slice' }], 'the old units survive (half converted), new ones added, hidden kept');
+  assert.equal(JSON.stringify(await t.entries()), before, 'past entries unchanged');
+});
+
 /* ---------- Rescale and the amount question (misc/screens.md) ---------- */
 async function yogurtHistory(L, store) {
   const today = L.localDateISO();
