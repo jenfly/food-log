@@ -459,34 +459,6 @@ test('safeThumb accepts only small WebP, JPEG and PNG data URLs', () => {
     'data:image/webp;base64,' + 'A'.repeat(L.THUMB_MAX)]) assert.equal(L.safeThumb(bad), null, String(bad).slice(0, 40));
 });
 
-test('planThumbImport matches by food_id, checks each picture and unticks foods with a photo', () => {
-  const JPG = 'data:image/jpeg;base64,/9j/4AAQ==';
-  const foods = [fd('a', 'apple'), Object.assign(fd('b', 'bagel'), { thumb: JPG }), Object.assign(fd('c', 'cracker'), { thumb: WEBP }),
-    Object.assign(fd('d', 'dates'), { deleted_at: '2026-01-02T00:00:00Z' }), Object.assign(fd('e', 'egg'), { archived: true })];
-  const file = JSON.stringify({ v: 1, items: [
-    { food_id: 'a', name: 'Wrong name is fine', brand: 'X', thumb: WEBP },
-    { food_id: 'b', name: 'bagel', thumb: WEBP },
-    { food_id: 'c', name: 'cracker', thumb: WEBP },
-    { food_id: 'e', name: 'egg', thumb: JPG },
-    { food_id: 'a', name: 'apple again', thumb: JPG },
-    { food_id: 'd', name: 'dates', thumb: WEBP },
-    { food_id: 'zzz', name: 'ghost', brand: 'Nobody', thumb: WEBP },
-    { name: 'no id', thumb: WEBP },
-    { food_id: 'e', name: 'svg', thumb: 'data:image/svg+xml;base64,PHN2Zz4=' },
-    { food_id: 'c', name: 'huge', thumb: 'data:image/webp;base64,' + 'A'.repeat(L.THUMB_MAX) },
-    { food_id: 'c', name: 'broken', thumb: 'data:image/png;base64,abc" onerror="x' },
-    null
-  ] });
-  const r = L.planThumbImport(file, foods);
-  assert.deepEqual(r.items.map((i) => [i.food.id, i.tick, i.current, i.same]),
-    [['a', true, null, false], ['b', false, JPG, false], ['c', false, WEBP, true], ['e', true, null, false]]);
-  assert.equal(r.items[0].food.name, 'apple', 'the food as stored in the app');
-  assert.deepEqual(r.skipped.map((k) => [k.name, k.reason.replace(/ \(.*/, '')]), [
-    ['apple again', 'listed twice'], ['dates', 'food not found'], ['ghost', 'food not found'], ['no id', 'food not found'],
-    ['svg', 'not a WebP, JPEG or PNG image'], ['huge', 'image too large'], ['broken', 'image is not valid base64'], ['', 'food not found']]);
-  for (const bad of ['not json', '[]', '{"v":2,"items":[]}', '{"v":1}']) assert.throws(() => L.planThumbImport(bad, foods), bad);
-});
-
 test('thumbCrop takes the centred square', () => {
   assert.deepEqual(L.thumbCrop(3000, 4000), { sx: 0, sy: 500, size: 3000 });
   assert.deepEqual(L.thumbCrop(4032, 3024), { sx: 504, sy: 0, size: 3024 });

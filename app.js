@@ -686,66 +686,6 @@
     }).catch(function (e) { toast('Import failed: ' + (e && e.message)); });
   }
 
-  /* ---------- thumbnail import: photos for many foods from one JSON file ----------
-     The file and its checks are in Logic.planThumbImport(). Only `thumb` changes, through save(),
-     so the photos sync; foods that already have a photo start unticked. One undo for the lot. */
-  var thumbImport = null; // { items, skipped } while the preview is open
-  function readThumbImport(file) {
-    file.text().then(function (text) { showThumbImport(L.planThumbImport(text, state.foods)); })
-      .catch(function (e) { toast('Could not read that file: ' + (e && e.message)); });
-  }
-  function showThumbImport(plan) {
-    thumbImport = plan;
-    var rows = plan.items.map(function (it, i) {
-      var f = it.food, note = it.same ? 'Same as its photo now' : it.current ? 'Has a photo: tick to replace it' : '';
-      return '<label class="ti-row"><input type="checkbox" data-ti="' + i + '"' + (it.tick ? ' checked' : '') + '>' +
-        '<span class="thumb ti-new" data-ti-img="' + i + '">' + ICON.bowl + '</span>' +
-        '<div class="main"><div class="n">' + esc(f.name) + '</div>' + (f.brand ? '<div class="s">' + esc(f.brand) + '</div>' : '') +
-        (note ? '<div class="s ti-note">' + note + '</div>' : '') + '</div>' +
-        (it.current ? '<span class="ti-cur"><span class="thumb" data-ti-cur="' + i + '">' + ICON.bowl + '</span><small>Now</small></span>' : '') + '</label>';
-    }).join('');
-    var skipped = plan.skipped.length ? '<p class="ti-head err">Skipped ' + plural(plan.skipped.length, 'item') + '</p><div class="ti-skipped">' +
-      plan.skipped.map(function (k) {
-        return '<p><b>' + esc([k.name, k.brand].filter(Boolean).join(' · ') || k.food_id || 'No food ID') + '</b> ' + esc(k.reason) + '</p>';
-      }).join('') + '</div>' : '';
-    var h = '<div class="screen-head"><button class="ibtn" data-action="sheet-close" aria-label="Close">' + ICON.close + '</button>' +
-      '<h2>Import thumbnails</h2></div><div class="screen-body">' +
-      (plan.items.length ? '<p class="ti-head">' + plural(plan.items.length, 'photo') + ' for foods in the app. Only ticked foods change.</p>' + rows
-        : '<p class="empty-note">No photos in this file match a food here</p>') +
-      skipped + '</div><div class="screen-foot"><span id="ti-count"></span>' +
-      '<button type="button" class="btn-primary" data-action="thumbs-go" id="ti-go"></button></div>';
-    showSheet('thumbs', h, 'full');
-    plan.items.forEach(function (it, i) {
-      setThumb(document.querySelector('[data-ti-img="' + i + '"]'), it.thumb);
-      if (it.current) setThumb(document.querySelector('[data-ti-cur="' + i + '"]'), it.current);
-    });
-    updateThumbCount();
-  }
-  function updateThumbCount() {
-    var n = thumbImport.items.filter(function (it) { return it.tick; }).length;
-    $('ti-count').textContent = n + ' of ' + thumbImport.items.length + ' ticked';
-    $('ti-go').textContent = n ? 'Import ' + plural(n, 'photo') : 'Import';
-    $('ti-go').disabled = !n;
-  }
-  function runThumbImport() {
-    var plan = thumbImport; if (!plan) return;
-    thumbImport = null;
-    var picked = plan.items.filter(function (it) { return it.tick; });
-    var before = {};
-    var rows = picked.map(function (it) {
-      var f = foodById(it.food.id) || it.food; // the latest copy, in case a sync landed meanwhile
-      before[f.id] = f.thumb == null ? null : f.thumb;
-      return Object.assign({}, f, { thumb: it.thumb });
-    });
-    save('foods', rows).then(function () {
-      closeSheet(); render();
-      toast('Added ' + plural(rows.length, 'photo'), { label: 'Undo', fn: function () {
-        var back = Object.keys(before).map(function (id) { return Object.assign({}, foodById(id), { thumb: before[id] }); });
-        save('foods', back).then(function () { render(); toast('Photos put back'); });
-      } });
-    }).catch(function (e) { toast('Import failed: ' + (e && e.message)); });
-  }
-
   /* ---------- food page: paste box, all fields, other units (paste rules in misc/paste-format.md) ---------- */
   var foodDraft = null; // { id, source, dupOk } while the food page is open
   function openFoodForm(food) {
@@ -1657,7 +1597,6 @@
       '<button class="btn-plain btn-block" data-action="import-pick">Import Track CSV</button>' +
       '<button class="btn-plain btn-block" data-action="export-json">Export JSON backup</button>' +
       '<button class="btn-plain btn-block" data-action="export-csv">Export entries CSV</button>' +
-      '<button class="btn-plain btn-block" data-action="thumbs-pick">Import thumbnails</button>' +
       (repairReport && (repairReport.fixed.length || repairReport.ask.length) ? '<p class="menu-line" style="margin:10px 0 0">' +
         (repairReport.fixed.length ? 'Old units kept working for ' + esc(repairReport.fixed.join(', ')) + '. ' : '') +
         (repairReport.ask.length ? 'Units to check (open in Foods): ' + esc(repairReport.ask.join(', ')) + '.' : '') + '</p>' : '') + '</div>' +
@@ -1780,7 +1719,6 @@
     else if (a === 'sign-out') { Sync.signOut(); renderMenu(); }
     else if (a === 'sync-now') Sync.syncNow();
     else if (a === 'import-pick') { var fi = $('import-file'); fi.value = ''; fi.click(); }
-    else if (a === 'thumbs-pick') { var tf = $('thumbs-file'); tf.value = ''; tf.click(); }
     else if (a === 'export-json') { toggleMenu(false); exportJSON(); }
     else if (a === 'export-csv') { toggleMenu(false); exportCSV(); }
     else if (a === 'paste-clipboard') pasteFromClipboard();
@@ -1802,7 +1740,6 @@
       $('ff-title').textContent = 'Update food'; toast('Save to update it');
     }
     else if (a === 'import-go') { el.disabled = true; runImport(); }
-    else if (a === 'thumbs-go') { el.disabled = true; runThumbImport(); }
   });
   document.addEventListener('input', function (ev) {
     var t = ev.target;
@@ -1825,8 +1762,6 @@
     if (ev.target.id === 'import-file' && ev.target.files[0]) {
       toggleMenu(false); toast('Reading ' + ev.target.files[0].name + '…'); readImport(ev.target.files[0]); return;
     }
-    if (ev.target.id === 'thumbs-file' && ev.target.files[0]) { toggleMenu(false); readThumbImport(ev.target.files[0]); return; }
-    if (ev.target.dataset && ev.target.dataset.ti && thumbImport) { thumbImport.items[+ev.target.dataset.ti].tick = ev.target.checked; updateThumbCount(); return; }
     if (ev.target.id === 'photo-file') { if (ev.target.files[0]) photoChosen(ev.target.files[0]); return; }
     var t = ev.target;
     if (t.id === 'day-picker' && t.value) { view.date = t.value; renderDay(); }

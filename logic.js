@@ -508,36 +508,6 @@
     return null;
   }
 
-  /* Bulk thumbnail import: a JSON file { v: 1, items: [{ food_id, name, brand, thumb }] }.
-     Foods are matched by food_id only (name and brand are only for checking). Returns
-     { items, skipped }: items are { food, thumb, current, same, tick } in the file's order, ticked
-     unless the food already has a photo; skipped are { food_id, name, brand, reason }.
-     Throws if the file is not this format at all. */
-  function planThumbImport(text, foods) {
-    var data;
-    try { data = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { throw new Error('it is not JSON'); }
-    if (!data || typeof data !== 'object' || data.v !== 1 || !Array.isArray(data.items)) throw new Error('it is not a thumbnails file (v 1 with items)');
-    var byId = {};
-    live(foods).forEach(function (f) { byId[f.id] = f; });
-    var items = [], skipped = [], seen = {};
-    data.items.forEach(function (it) {
-      it = it && typeof it === 'object' ? it : {};
-      var id = typeof it.food_id === 'string' ? it.food_id : '';
-      var label = { food_id: id, name: typeof it.name === 'string' ? it.name : '', brand: typeof it.brand === 'string' ? it.brand : '' };
-      var food = byId[id], thumb = safeThumb(it.thumb);
-      var reason = !food ? 'food not found'
-        : typeof it.thumb !== 'string' || !/^data:image\/(webp|jpeg|png);/.test(it.thumb) ? 'not a WebP, JPEG or PNG image'
-        : it.thumb.length > THUMB_MAX ? 'image too large (' + it.thumb.length.toLocaleString('en-US') + ' characters)'
-        : !thumb ? 'image is not valid base64'
-        : seen[id] ? 'listed twice' : '';
-      if (reason) { skipped.push(Object.assign(label, { reason: reason })); return; }
-      seen[id] = true;
-      var current = safeThumb(food.thumb);
-      items.push({ food: food, thumb: thumb, current: current, same: current === thumb, tick: !current });
-    });
-    return { items: items, skipped: skipped };
-  }
-
   // A new entry: copies the food's name and scaled nutrition so later food edits never change it.
   function makeEntry(id, food, qty, unit, logDate, slot, now) {
     var s = scaleFood(food, qty, unit);
@@ -1099,7 +1069,7 @@
     commonCombos: commonCombos, rankCombos: rankCombos, comboKey: comboKey, comboName: comboName, makeCombo: makeCombo, comboNamed: comboNamed,
     WHOLE_RECIPE: WHOLE_RECIPE, recipeTotals: recipeTotals, recipeFood: recipeFood, refreshRecipes: refreshRecipes, pushColumns: pushColumns,
     parsePasteFood: parsePasteFood, sameFood: sameFood, exportBackup: exportBackup, entriesCSV: entriesCSV,
-    THUMB_MAX: THUMB_MAX, THUMB_SIZE: THUMB_SIZE, safeThumb: safeThumb, thumbCrop: thumbCrop, pickThumb: pickThumb, planThumbImport: planThumbImport,
+    THUMB_MAX: THUMB_MAX, THUMB_SIZE: THUMB_SIZE, safeThumb: safeThumb, thumbCrop: thumbCrop, pickThumb: pickThumb,
     PULL_OVERLAP_MS: PULL_OVERLAP_MS, pullSince: pullSince, pullQuery: pullQuery
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
