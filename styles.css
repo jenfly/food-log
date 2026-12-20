@@ -232,6 +232,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--sage-wash);borde
 .seg button{flex:1;height:34px;border:none;border-right:1px solid var(--field);background:none;font:inherit;font-size:13px;color:var(--ink-soft);cursor:pointer;padding:0;}
 .seg button:last-child{border-right:none;}
 .seg button.on{background:var(--sage);color:#fff;font-weight:600;}
+.trend-today{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:8px 14px 0;font-size:13px;color:var(--ink-soft);cursor:pointer;}
+.trend-today input{margin:0;width:16px;height:16px;accent-color:var(--sage);}
 .trend-when{border-bottom:none;min-height:0;padding-top:10px;padding-bottom:0;}
 .trend-head{padding:14px 14px 12px;text-align:center;border-bottom:1px solid var(--line);}
 .trend-head .pick{height:32px;font-size:14px;}

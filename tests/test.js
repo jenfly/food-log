@@ -168,6 +168,9 @@ test('trendRange ends yesterday; all starts at the first logged day; custom is c
   assert.deepEqual(L.trendRange('30', '2026-12-16', es).span, 30);
   assert.deepEqual(L.trendRange('all', '2026-12-16', es), { from: '2026-11-02', to: '2026-12-15', span: 44 });
   assert.deepEqual(L.trendRange('custom', '2026-12-16', es, { from: '2026-12-20', to: '2026-12-01' }), { from: '2026-12-01', to: '2026-12-15', span: 15 });
+  assert.deepEqual(L.trendRange('7', '2026-12-16', es, null, true), { from: '2026-12-10', to: '2026-12-16', span: 7 }, 'with today: same length, ends today');
+  assert.deepEqual(L.trendRange('all', '2026-12-16', es, null, true).to, '2026-12-16');
+  assert.deepEqual(L.trendRange('custom', '2026-12-16', es, { from: '2026-12-01', to: '2026-12-20' }, true), { from: '2026-12-01', to: '2026-12-16', span: 16 });
   assert.equal(L.daysBetween('2026-03-07', '2026-03-09'), 2, 'across the DST change');
 });
 

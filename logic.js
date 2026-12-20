@@ -812,8 +812,9 @@
   var TREND_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All'], ['custom', 'Custom']];
   // { from, to, span } for a range kind. Ranges end yesterday: today is usually incomplete.
   // 'all' starts at the first logged day; 'custom' uses custom.from/to, capped at yesterday.
-  function trendRange(kind, today, entries, custom) {
-    var to = addDays(today, -1), from;
+  // Ranges end yesterday unless withToday; an N-day range is always N days long.
+  function trendRange(kind, today, entries, custom, withToday) {
+    var to = withToday ? today : addDays(today, -1), from;
     if (kind === 'all') {
       from = to;
       entries.forEach(function (e) { if (!e.deleted_at && e.log_date < from) from = e.log_date; });
@@ -821,7 +822,7 @@
       var a = custom.from < custom.to ? custom.from : custom.to, b = custom.from < custom.to ? custom.to : custom.from;
       from = a; if (b < to) to = b;
     } else {
-      from = addDays(today, -(parseInt(kind, 10) || 7));
+      from = addDays(to, 1 - (parseInt(kind, 10) || 7));
     }
     return { from: from, to: to, span: from > to ? 0 : daysBetween(from, to) + 1 };
   }
