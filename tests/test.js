@@ -166,6 +166,15 @@ test('sortFoods orders the Foods tab by most used, recently used, recently added
   assert.deepEqual(ids('added'), ['n', 'b', 'z', 'c', 'a'], 'newest created first, logging ignored; same time ties by name');
 });
 
+test('sameFoodData ignores updated_at and key order', () => {
+  const f = fd('a', 'apple', { nutrients: { protein: 1, fat: null }, units: [{ unit: 'g', factor: 0.01 }] });
+  const g = Object.assign({ updated_at: 'later' }, JSON.parse(JSON.stringify(f)));
+  g.nutrients = { fat: null, protein: 1 };
+  assert.ok(L.sameFoodData(f, g));
+  assert.ok(!L.sameFoodData(f, Object.assign({}, g, { calories: 101 })));
+  assert.ok(!L.sameFoodData(f, Object.assign({}, g, { units: [] })));
+});
+
 test('trendRange ends yesterday; all starts at the first logged day; custom is capped', () => {
   const es = [{ log_date: '2026-11-02' }, { log_date: '2026-10-01', deleted_at: 'x' }, { log_date: '2026-12-16' }];
   assert.deepEqual(L.trendRange('7', '2026-12-16', es), { from: '2026-12-09', to: '2026-12-15', span: 7 });

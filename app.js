@@ -731,7 +731,9 @@
       '</form>' +
       '<div class="screen-foot">' +
       (food ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button>' : '') +
-      '<span></span>' + (food ? '<button type="submit" form="food-form" class="btn-primary">Save</button>'
+      // Add to basket saves any edits first (nothing is written if nothing changed).
+      '<span></span>' + (food ? '<button type="submit" form="food-form" class="btn-plain" data-then="basket">Add to basket</button>' +
+          '<button type="submit" form="food-form" class="btn-primary">Save</button>'
         // New food: plain Save comes first, so Enter in a field just saves.
         : '<button type="submit" form="food-form" class="btn-plain">Save</button>' +
           '<button type="submit" form="food-form" class="btn-primary" data-then="basket">Save &amp; add to basket</button>') + '</div>';
@@ -941,20 +943,23 @@
     }
     var rr = L.refreshRecipes(state.foods.filter(function (x) { return x.id !== row.id; }).concat([row]), row.id);
     var toBasket = foodDraft.toBasket;
+    if (toBasket && existing && L.sameFoodData(existing, row)) { addFoodToBasket(existing); return; }
     save('foods', [row].concat(rr.rows)).then(function () {
       var msg = (existing ? 'Saved ' : 'Added ') + name + (rr.rows.length ? ' and updated ' + plural(rr.rows.length, 'recipe') : '') + stuckText(rr.stuck);
       renderFoods();
-      if (toBasket) { addNewToBasket(row); toast(msg); return; }
+      if (toBasket) { addFoodToBasket(row); toast(msg); return; }
       closeSheet(); toast(msg);
     });
   }
-  // "Save & add to basket": the food at its own amount, then the basket in place of the food page
+  // "Save & add to basket" (new food) and "Add to basket" (food or recipe page): the food at the
+  // amount last logged (its own amount if never logged), then the basket in place of the page
   // (same history entry, so back closes it). An empty basket starts today at the meal guessed from
   // the time (Logic.guessMeal); one with items keeps its date and meal. Either can be changed there.
-  function addNewToBasket(food) {
-    setBasket(L.basketAdd(basket, [{ key: uuid(), food_id: food.id, qty: food.base_qty, unit: food.base_unit }],
+  function addFoodToBasket(food) {
+    var last = L.lastUsed(state.entries, food);
+    setBasket(L.basketAdd(basket, [{ key: uuid(), food_id: food.id, qty: last.qty, unit: last.unit }],
       { kind: 'new', slot: L.guessMeal(), today: L.localDateISO(), viewDate: L.localDateISO() }));
-    foodDraft = null;
+    foodDraft = null; recipeDraft = null;
     openBasket();
   }
   /* ---------- Rescale: show the food per a different amount (misc/screens.md) ---------- */
@@ -1380,7 +1385,8 @@
       '<div class="total-band static" id="rf-total"></div><div class="macros" id="rf-macros"></div><div class="rf-whole" id="rf-whole"></div>' +
       '<div class="band-label">Nutrients per serving</div><div id="rf-nuts"></div></form>' +
       '<div class="screen-foot">' + (food && !d.convert ? '<button type="button" class="btn-plain" data-action="food-archive" data-id="' + esc(food.id) + '">' + (food.archived ? 'Unarchive' : 'Archive') + '</button>' : '') +
-      '<span></span><button type="submit" form="recipe-form" class="btn-primary">Save</button></div>';
+      '<span></span>' + (food && !d.convert ? '<button type="submit" form="recipe-form" class="btn-plain" data-then="basket">Add to basket</button>' : '') +
+      '<button type="submit" form="recipe-form" class="btn-primary">Save</button></div>';
     showSheet('recipe', h, 'full');
     renderPhotoRow();
     updateRecipeTotals();
@@ -1439,9 +1445,12 @@
       }
       row = plan.food;
     }
+    var toBasket = d.toBasket;
+    if (toBasket && existing && L.sameFoodData(existing, row)) { addFoodToBasket(existing); return; }
     save('foods', [row]).then(function () {
-      closeSheet(); renderFoods();
+      renderFoods();
       toast((existing ? 'Saved ' : 'Added ') + name + ' · ' + L.fmtCal(row.calories) + ' cal per serving');
+      if (toBasket) addFoodToBasket(row); else closeSheet();
     });
   }
 
@@ -1805,7 +1814,11 @@
       if (foodDraft) foodDraft.toBasket = !!(ev.submitter && ev.submitter.dataset.then === 'basket');
       submitFoodForm();
     }
-    else if (ev.target.id === 'recipe-form') { ev.preventDefault(); submitRecipe(); }
+    else if (ev.target.id === 'recipe-form') {
+      ev.preventDefault();
+      if (recipeDraft) recipeDraft.toBasket = !!(ev.submitter && ev.submitter.dataset.then === 'basket');
+      submitRecipe();
+    }
     else if (ev.target.id === 'combo-form') { ev.preventDefault(); submitComboSave(); }
   });
   // A day left open past midnight moves on to the new today when the app comes back.

@@ -587,6 +587,19 @@
   // logged follow, by name. Archived and deleted foods are left out; `query` filters by words.
   function byName(a, b) { var x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; }
 
+  // True when two versions of a food hold the same data (updated_at aside), key order ignored.
+  // Used so Add to basket on an unedited food page writes nothing.
+  function sameFoodData(a, b) {
+    function canon(v) {
+      if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+      if (v && typeof v === 'object') return '{' + Object.keys(v).filter(function (k) { return v[k] !== undefined; }).sort().map(function (k) { return JSON.stringify(k) + ':' + canon(v[k]); }).join(',') + '}';
+      return JSON.stringify(v === undefined ? null : v);
+    }
+    var x = Object.assign({}, a), y = Object.assign({}, b);
+    delete x.updated_at; delete y.updated_at;
+    return canon(x) === canon(y);
+  }
+
   // Foods tab order. 'used': most entries ever first, then most recently logged, then name.
   // 'recent': most recently logged first. 'name': A to Z. Never-logged foods go last, by name.
   // 'added': newest created_at first (logging doesn't matter), ties by name.
@@ -1077,7 +1090,7 @@
     fmtCal: fmtCal, fmtQty: fmtQty,
     COLUMNS: COLUMNS, TABLES: TABLES, toServerRow: toServerRow, makeFood: makeFood, makeEntry: makeEntry,
     live: live, byCreated: byCreated, entriesForDay: entriesForDay, mealsOf: mealsOf,
-    slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, sortFoods: sortFoods, FOOD_SORTS: FOOD_SORTS, rescaleEntry: rescaleEntry,
+    slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, sortFoods: sortFoods, sameFoodData: sameFoodData, FOOD_SORTS: FOOD_SORTS, rescaleEntry: rescaleEntry,
     emptyBasket: emptyBasket, basketAdd: basketAdd, basketLines: basketLines, basketToEntries: basketToEntries,
     fmtAmount: fmtAmount, nutrientRows: nutrientRows,
     daysBetween: daysBetween, TREND_RANGES: TREND_RANGES, trendRange: trendRange, dailyValues: dailyValues,

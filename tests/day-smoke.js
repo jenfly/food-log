@@ -321,14 +321,31 @@ test('Save & add to basket: saves the new food, adds it at its own amount, keeps
   const kiwi = (await w.__store.all('foods')).find((f) => f.name === 'Kiwi');
   const items = (await w.__store.getMeta('basket')).items.map((i) => [i.food_id, i.qty, i.unit]);
   assert.deepEqual(JSON.parse(JSON.stringify(items)), [[plum.id, 1, 'medium'], [kiwi.id, 2, 'whole']]);
-  // Plain Save just saves and closes; Edit food has only Save
+  // Plain Save just saves and closes; Edit food has Add to basket and Save
   await click($('[data-action="sheet-close"]'));
   await newFood('Pear', '1', 'medium', '100');
   await click($('.screen-foot .btn-plain[type="submit"]'));
   assert.ok(!$('#food-form') && !$('#bk-slot'), 'closed');
   assert.equal((await w.__store.getMeta('basket')).items.length, 2, 'basket untouched');
   await click($(`[data-action="food-open"][data-id="${plum.id}"]`));
-  assert.deepEqual($$('.screen-foot [type="submit"]').map((b) => b.textContent), ['Save']);
+  assert.deepEqual($$('.screen-foot [type="submit"]').map((b) => b.textContent), ['Add to basket', 'Save']);
+  // Unedited: adds it without writing the food
+  await click($('.screen-foot [data-then="basket"]'));
+  assert.ok($('#bk-slot'), 'the basket is showing');
+  assert.equal((await w.__store.all('foods')).find((f) => f.id === plum.id).updated_at, plum.updated_at, 'not saved again');
+  const last = (await w.__store.getMeta('basket')).items.slice(-1)[0];
+  assert.deepEqual([last.food_id, last.qty, last.unit], [plum.id, 1, 'medium']);
+  // Edited: saves the change, then adds it
+  await click($('[data-action="sheet-close"]'));
+  await click($(`[data-action="food-open"][data-id="${kiwi.id}"]`));
+  await input($('#ff-cal'), '90');
+  await click($('.screen-foot [data-then="basket"]'));
+  assert.ok($('#bk-slot'), 'the basket is showing');
+  assert.equal((await w.__store.all('foods')).find((f) => f.id === kiwi.id).calories, 90, 'the edit is saved');
+  const bk = (await w.__store.getMeta('basket')).items;
+  assert.equal(bk.length, 4);
+  assert.deepEqual([bk[3].food_id, bk[3].qty, bk[3].unit], [kiwi.id, 2, 'whole']);
+  assert.equal($('#bk-slot').value, 'dinner', 'the basket keeps its meal');
 });
 
 test('stage 6: suggestions, saving combos from Add and the basket, the Combos list', async () => {
