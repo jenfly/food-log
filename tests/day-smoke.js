@@ -181,23 +181,28 @@ test('basket is kept on the device and clears with undo', async () => {
   assert.equal((await store.getMeta('basket')).items.length, 1);
 });
 
-test('Trends: averages leave out today, nutrient picker marks partial, week opens a day', async () => {
+test('Trends: averages leave out today, nutrient picker marks partial, bars open days', async () => {
   let ctx;
   const { $, $$, click, input, w } = await boot(async (L, store) => {
-    ctx = await usualHistory(L, store);
+    ctx = await usualHistory(L, store); ctx.L = L;
     await store.putLocal('entries', [L.makeEntry('today-1', ctx.F.bran, 550, 'g', ctx.today, 'lunch')]); // today: not averaged
   });
   await click($('[data-tab="trends"]'));
   await click($('[data-action="trend-range"][data-range="7"]'));
   assert.equal($('.trend-big b').textContent, '1,707');
   assert.match($('.trend-head').textContent, /7 of 7 days/);
+  assert.equal($$('.week[data-action="week-day"]').length, 7, 'one bar per day');
+  await click($('[data-action="trend-range"][data-range="28"]'));
+  assert.equal($$('.week').length, 4, 'four 7-day blocks');
+  assert.equal($$('.week.empty').length, 2, 'two of them before the history starts');
+  assert.ok(!$('#panel-trends .combo-item'), 'common combinations are in Foods');
   await click($('[data-action="trend-range"][data-range="all"]'));
   assert.match($('.trend-head').textContent, /14 of 14 days/);
-  assert.ok($$('.week').length >= 2, 'weekly rows');
+  assert.equal($$('.week').length, new Set(Array.from({ length: 14 }, (_, i) => ctx.L.addDays(ctx.today, -1 - i).slice(0, 7))).size, 'monthly rows');
   await input($('#trend-key'), 'protein_g', 'change');
   assert.equal($('.trend-big b').textContent, '9.3 g', 'milk 8 g + banana 1.3 g');
   assert.match($('.trend-head .partial').textContent, /28 of 112 foods/);
-  await click($('[data-action="week-open"]'));
+  await click($('[data-action="bar-open"]'));
   const day = $('#sheet-root [data-action="week-day"]');
   const date = day.dataset.date;
   await click(day);
@@ -361,16 +366,22 @@ test('stage 6: suggestions, saving combos from Add and the basket, the Combos li
   assert.equal(combos.length, 1, 'same name updates the combo');
   assert.ok($('#bk-log'), 'back in the basket');
 
-  // Trends lists it as saved.
   await click($('.screen-head [data-action="sheet-close"]'));
-  await click($('[data-tab="trends"]'));
-  const tr = $$('.combo-item').map((r) => r.textContent);
-  assert.ok(tr.some((t) => /Kale salad kit \+ Falafel/.test(t) && /Saved/.test(t) && /14 meals, mostly lunch/.test(t)), tr.join(' | '));
 
   // Foods tab: Combos list, rename, add to basket, delete with undo.
   await click($('[data-tab="foods"]'));
   await click($('[data-action="foods-mode"][data-mode="combos"]'));
   assert.equal($('#food-count').textContent, '1 combo');
+  // Common combinations sit below the saved ones, without the one already saved.
+  const common = () => $$('#food-list .combo-item.static').map((r) => r.textContent);
+  assert.ok(common().some((t) => /Raisin bran/.test(t) && /14 meals, mostly breakfast/.test(t)), common().join(' | '));
+  assert.ok(!common().some((t) => /Falafel/.test(t)), 'saved, so not suggested');
+  await input($('#food-search'), 'zzz');
+  assert.equal(common().length, 0, 'the search filters them');
+  await input($('#food-search'), '');
+  await click($('#food-list [data-action="suggest-save"]'));
+  await click($('[data-action="combo-save-cancel"]'));
+  assert.ok(common().length, 'back on the Combos list');
   await click($('[data-action="combo-open"]'));
   assert.match($('.sheet').textContent, /Salad lunch.*430.*2 foods/s);
   assert.ok($('#combo-dirty').hidden);

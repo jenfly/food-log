@@ -808,8 +808,8 @@
     var x = a.split('-').map(Number), y = b.split('-').map(Number);
     return Math.round((Date.UTC(y[0], y[1] - 1, y[2]) - Date.UTC(x[0], x[1] - 1, x[2])) / 864e5);
   }
-  function weekStart(iso) { return addDays(iso, -((parseISODate(iso).getDay() + 6) % 7)); } // weeks start on Monday
-  var TREND_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All'], ['custom', 'Custom']];
+  // 28 and 84 days, so both divide into whole 7-day blocks.
+  var TREND_RANGES = [['7', '7 days'], ['28', '4 weeks'], ['84', '12 weeks'], ['all', 'All'], ['custom', 'Custom']];
   // { from, to, span } for a range kind. Ranges end yesterday: today is usually incomplete.
   // 'all' starts at the first logged day; 'custom' uses custom.from/to, capped at yesterday.
   // Ranges end yesterday unless withToday; an N-day range is always N days long.
@@ -855,28 +855,39 @@
     r.span = range.span; r.logged = Object.keys(daily).length;
     return r;
   }
-  // Monday-to-Sunday weeks covering the range, oldest first. Weeks with nothing logged have
-  // average null, so the chart leaves a gap. Each week lists its logged days with their values.
-  function weeklyTrend(entries, key, range) {
-    if (range.from > range.to) return [];
-    var daily = dailyValues(entries, key, range.from, range.to), weeks = [];
-    for (var w = weekStart(range.from); w <= range.to; w = addDays(w, 7)) {
-      var dates = [];
-      for (var i = 0; i < 7; i++) { var d = addDays(w, i); if (d >= range.from && d <= range.to && daily[d]) dates.push(d); }
+  // What one bar covers: 'day', 'block' (7 days, counted back from the end of the range) or 'month'.
+  function trendUnit(kind, span) {
+    if (kind === '7') return 'day';
+    if (kind === '28' || kind === '84') return 'block';
+    if (kind === 'all') return 'month';
+    return span <= 14 ? 'day' : span <= 92 ? 'block' : 'month';
+  }
+  // The range cut into bars, oldest first. start/end never go outside the range, and `cut` marks a
+  // block or month the range only partly covers. Bars with nothing logged have average null, so
+  // the chart leaves a gap. Each bar lists its logged days with their values.
+  function trendBars(entries, key, range, unit) {
+    var daily = dailyValues(entries, key, range.from, range.to), bars = [];
+    for (var end = range.to; end >= range.from; end = addDays(start, -1)) {
+      var full = unit === 'day' ? end : unit === 'block' ? addDays(end, -6) : end.slice(0, 8) + '01';
+      var start = full < range.from ? range.from : full, dates = [];
+      for (var d = start; d <= end; d = addDays(d, 1)) if (daily[d]) dates.push(d);
       var a = averageOf(daily, dates);
-      a.start = w; a.end = addDays(w, 6);
-      a.days = dates.map(function (d) { return { date: d, value: daily[d].known ? daily[d].value : null, known: daily[d].known, of: daily[d].of }; });
-      a.count = a.days.filter(function (d) { return d.known; }).length;
-      weeks.push(a);
+      a.start = start; a.end = end;
+      a.cut = start !== full || (unit === 'month' && addDays(end, 1).slice(8) !== '01');
+      a.days = dates.map(function (x) { return { date: x, value: daily[x].known ? daily[x].value : null, known: daily[x].known, of: daily[x].of }; });
+      a.count = a.days.filter(function (x) { return x.known; }).length;
+      bars.unshift(a);
     }
-    return weeks;
+    return bars;
   }
-  function weekLabel(start, today) {
-    var a = parseISODate(start), b = parseISODate(addDays(start, 6));
-    var s = MONTHS[a.getMonth()] + ' ' + a.getDate() + '–' + (a.getMonth() === b.getMonth() ? '' : MONTHS[b.getMonth()] + ' ') + b.getDate();
-    var y = parseISODate(today).getFullYear();
-    return a.getFullYear() === y && b.getFullYear() === y ? s : s + ', ' + b.getFullYear();
+  // "Dec 18–24", "Nov 27–Dec 3"; the year is added when it isn't this year.
+  function spanLabel(start, end, today) {
+    var a = parseISODate(start), b = parseISODate(end), y = today.slice(0, 4);
+    var s = MONTHS[a.getMonth()] + ' ' + a.getDate();
+    if (start !== end) s += '–' + (start.slice(0, 7) === end.slice(0, 7) ? '' : MONTHS[b.getMonth()] + ' ') + b.getDate();
+    return start.slice(0, 4) === y && end.slice(0, 4) === y ? s : s + ', ' + end.slice(0, 4);
   }
+  function monthLabel(iso) { return MONTHS[+iso.slice(5, 7) - 1] + ' ' + iso.slice(0, 4); }
 
   /* ---------- combos (plan in misc/combos-and-recipes.md) ----------
      A combo is { id, name, items: [{ food_id, qty, unit }] }. Logging one puts each food in the basket. */
@@ -1065,8 +1076,8 @@
     slotNow: slotNow, unitsOf: unitsOf, lastUsed: lastUsed, rankFoods: rankFoods, sortFoods: sortFoods, FOOD_SORTS: FOOD_SORTS, rescaleEntry: rescaleEntry,
     emptyBasket: emptyBasket, basketAdd: basketAdd, basketLines: basketLines, basketToEntries: basketToEntries,
     fmtAmount: fmtAmount, nutrientRows: nutrientRows,
-    daysBetween: daysBetween, weekStart: weekStart, TREND_RANGES: TREND_RANGES, trendRange: trendRange, dailyValues: dailyValues,
-    trendSummary: trendSummary, weeklyTrend: weeklyTrend, weekLabel: weekLabel,
+    daysBetween: daysBetween, TREND_RANGES: TREND_RANGES, trendRange: trendRange, dailyValues: dailyValues,
+    trendSummary: trendSummary, trendUnit: trendUnit, trendBars: trendBars, spanLabel: spanLabel, monthLabel: monthLabel,
     commonCombos: commonCombos, rankCombos: rankCombos, comboKey: comboKey, comboName: comboName, makeCombo: makeCombo, comboNamed: comboNamed,
     WHOLE_RECIPE: WHOLE_RECIPE, recipeTotals: recipeTotals, recipeFood: recipeFood, refreshRecipes: refreshRecipes, pushColumns: pushColumns,
     parsePasteFood: parsePasteFood, sameFood: sameFood, exportBackup: exportBackup, entriesCSV: entriesCSV,

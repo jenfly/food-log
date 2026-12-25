@@ -165,7 +165,7 @@ test('sortFoods orders the Foods tab by most used, recently used or name', () =>
 test('trendRange ends yesterday; all starts at the first logged day; custom is capped', () => {
   const es = [{ log_date: '2026-11-02' }, { log_date: '2026-10-01', deleted_at: 'x' }, { log_date: '2026-12-16' }];
   assert.deepEqual(L.trendRange('7', '2026-12-16', es), { from: '2026-12-09', to: '2026-12-15', span: 7 });
-  assert.deepEqual(L.trendRange('30', '2026-12-16', es).span, 30);
+  assert.deepEqual(L.trendRange('28', '2026-12-16', es).span, 28);
   assert.deepEqual(L.trendRange('all', '2026-12-16', es), { from: '2026-11-02', to: '2026-12-15', span: 44 });
   assert.deepEqual(L.trendRange('custom', '2026-12-16', es, { from: '2026-12-20', to: '2026-12-01' }), { from: '2026-12-01', to: '2026-12-15', span: 15 });
   assert.deepEqual(L.trendRange('7', '2026-12-16', es, null, true), { from: '2026-12-10', to: '2026-12-16', span: 7 }, 'with today: same length, ends today');
@@ -185,16 +185,37 @@ test('trendSummary counts logged days only and marks partial nutrients', () => {
   assert.deepEqual([fib.average, fib.days, fib.logged, fib.known, fib.of, fib.partial], [4, 2, 3, 2, 4, true], 'Dec 12 has no fiber value, so it is not a 0');
 });
 
-test('weeklyTrend: Monday weeks, gaps for empty weeks, days listed', () => {
+test('trendUnit: days, 7-day blocks or months to suit the range', () => {
+  assert.deepEqual(['7', '28', '84', 'all'].map((k) => L.trendUnit(k, 5)), ['day', 'block', 'block', 'month']);
+  assert.deepEqual([1, 14, 15, 92, 93].map((n) => L.trendUnit('custom', n)), ['day', 'day', 'block', 'block', 'month']);
+});
+
+test('trendBars: blocks count back from the last day, gaps for empty bars, days listed', () => {
   const e = (d, cal) => ({ log_date: d, calories: cal, nutrients: {} });
-  const es = [e('2026-11-30', 1000), e('2026-12-06', 2000), e('2026-12-15', 1800), e('2026-12-15', 200)];
-  const w = L.weeklyTrend(es, 'calories', { from: '2026-12-01', to: '2026-12-15', span: 15 });
-  assert.deepEqual(w.map((x) => [x.start, x.average, x.count]), [['2026-11-30', 2000, 1], ['2026-12-07', null, 0], ['2026-12-14', 2000, 1]], 'Nov 30 is before the range; Sunday Dec 6 ends the first week');
-  assert.deepEqual(w[2].days, [{ date: '2026-12-15', value: 2000, known: 2, of: 2 }]);
-  assert.equal(L.weekStart('2026-12-13'), '2026-12-07', 'a Sunday belongs to the week before');
-  assert.equal(L.weekStart('2026-12-14'), '2026-12-14');
-  assert.equal(L.weekLabel('2026-11-30', '2026-12-16'), 'Nov 30–Dec 6');
-  assert.equal(L.weekLabel('2025-12-29', '2026-12-16'), 'Dec 29–Jan 4, 2026');
+  const es = [e('2026-11-30', 1000), e('2026-12-01', 2000), e('2026-12-15', 1800), e('2026-12-15', 200)];
+  const bars = (range, unit) => L.trendBars(es, 'calories', range, unit);
+  const range = { from: '2026-12-01', to: '2026-12-15', span: 15 };
+  const b = bars(range, 'block');
+  assert.deepEqual(b.map((x) => [x.start, x.end, x.average, x.count, x.cut]), [
+    ['2026-12-01', '2026-12-01', 2000, 1, true], ['2026-12-02', '2026-12-08', null, 0, false], ['2026-12-09', '2026-12-15', 2000, 1, false]]);
+  assert.deepEqual(b[2].days, [{ date: '2026-12-15', value: 2000, known: 2, of: 2 }]);
+  for (const [kind, n] of [['28', 4], ['84', 12]]) {
+    const w = bars(L.trendRange(kind, '2026-12-16', es), 'block');
+    assert.equal(w.length, n);
+    assert.ok(w.every((x) => !x.cut && L.daysBetween(x.start, x.end) === 6), 'only whole blocks');
+  }
+  assert.equal(bars(L.trendRange('7', '2026-12-16', es), 'day').length, 7, 'one bar per day, empty ones too');
+  assert.deepEqual(bars({ from: '2026-10-22', to: '2026-12-15' }, 'month').map((x) => [x.start, x.end, x.cut]),
+    [['2026-10-22', '2026-10-31', true], ['2026-11-01', '2026-11-30', false], ['2026-12-01', '2026-12-15', true]]);
+  assert.deepEqual(bars({ from: '2026-12-16', to: '2026-12-15' }, 'day'), []);
+});
+
+test('spanLabel and monthLabel', () => {
+  assert.equal(L.spanLabel('2026-12-18', '2026-12-24', '2026-12-25'), 'Dec 18–24');
+  assert.equal(L.spanLabel('2026-11-27', '2026-12-03', '2026-12-25'), 'Nov 27–Dec 3');
+  assert.equal(L.spanLabel('2025-12-29', '2026-01-04', '2026-12-16'), 'Dec 29–Jan 4, 2026');
+  assert.equal(L.spanLabel('2026-12-01', '2026-12-01', '2026-12-16'), 'Dec 1');
+  assert.equal(L.monthLabel('2025-10-22'), 'Oct 2025');
 });
 
 const PIZZA_PASTE = require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures/pizza-paste.json'), 'utf8');

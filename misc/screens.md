@@ -33,16 +33,18 @@ Everything being logged goes through the basket: searched foods, copied foods an
 
 ## Trends
 
-- Average daily calories for 7, 30 or 90 days, all time, or a custom range.
+- Average daily calories for 7 days, 4 weeks, 12 weeks, all time, or a custom range (30 and 90 days became 4 and 12 weeks on Dec 24, 2026, so they divide into whole weeks).
 - Count only days with entries, and show how many: “1,770 average, 79 of 79 days”.
 - Leave today out of averages by default, since it’s usually incomplete. An Include today checkbox (remembered on the device) adds it; ranges keep their length, ending today.
-- Weekly chart of average calories per logged day, with weeks starting on Monday (changed from Track’s Sunday on Dec 17, 2026). Tap a week to list its days, then a day to open it.
+- The bars suit the range, newest first (replaced Monday-to-Sunday weeks on Dec 24, 2026, which cut rolling ranges into partial weeks): **7 days** shows each day; **4 weeks** and **12 weeks** show whole 7-day blocks counted back from the last day; **All** shows calendar months; **Custom** shows days up to 14 days, 7-day blocks up to 92 days, then months. A month the range only partly covers shows its dates, such as "Dec 1–24 · 24 days". Block and month bars are averages per logged day.
+- Tap a day to open it. Tap a block or month to list its days, then a day to open it.
+- No comparison with the previous period and no weekday/weekend split (considered and declined, Dec 24, 2026).
 - A nutrient picker switches the average and chart from calories to protein, fiber, sodium or any other stored nutrient. It always opens on calories, and uses the same partial marking as the Day screen.
 - Leave gaps where nothing was logged; don’t plot them as zero.
-- Common combinations: foods often logged in the same meal, with a button to save one as a combo.
 
 ## Foods
 
+- Common combinations (moved from Trends on Dec 24, 2026): foods often logged in the same meal, under the saved combos in Foods > Combos, each with a Save button. Saved ones drop off this list. The search box filters both lists.
 - Searchable library with add, edit and archive. Tap a food to see its full nutrition.
 - Paste food, plus a manual form with the same fields.
 - New food has two buttons at the bottom: **Save** (plain; also what Enter does) and **Save & add to basket** (primary). The second saves exactly as Save does, puts the food in the basket at its own amount and unit, and shows the basket in place of the food page (back closes it). An empty basket starts today, at the meal guessed from the time (`Logic.MEAL_GUESS`: before 10:30 Breakfast, to 14:30 Lunch, to 17:00 PM snack, to 20:30 Dinner, then Late snack); a basket with items keeps them and its date and meal. The meal picker at the top of the basket changes it. Edit food keeps the single Save.
