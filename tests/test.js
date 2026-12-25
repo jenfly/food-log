@@ -150,7 +150,7 @@ test('rankFoods puts recent and frequent first, this slot counting double', () =
   assert.deepEqual(ids({ slot: 'pm_snack', query: 'an' }), ['b']);
 });
 
-test('sortFoods orders the Foods tab by most used, recently used or name', () => {
+test('sortFoods orders the Foods tab by most used, recently used, recently added or name', () => {
   const a = fd('a', 'apple'), b = fd('b', 'Banana'), c = fd('c', 'cookie'), z = fd('z', 'zucchini'), n = fd('n', 'never logged');
   const es = [en('1', a, '2026-12-10', 'lunch'), en('2', a, '2026-12-11', 'lunch'),
     en('3', b, '2026-12-15', 'breakfast'), en('4', c, '2026-12-01', 'lunch'), en('5', c, '2026-12-02', 'lunch'),
@@ -160,6 +160,10 @@ test('sortFoods orders the Foods tab by most used, recently used or name', () =>
   assert.deepEqual(ids('used'), ['z', 'a', 'c', 'b', 'n'], 'all-time counts; a and c tie, a is more recent');
   assert.deepEqual(ids('recent'), ['b', 'a', 'c', 'z', 'n'], 'deleted entries do not count');
   assert.deepEqual(ids('name'), ['a', 'b', 'c', 'n', 'z']);
+  const made = (f, t) => Object.assign(f, { created_at: t });
+  made(a, '2026-12-01T00:00:00Z'); made(b, '2026-12-03T09:00:00+00:00'); made(c, '2026-12-03T08:00:00Z');
+  made(z, '2026-12-03T09:00:00Z'); made(n, '2026-12-20T00:00:00Z');
+  assert.deepEqual(ids('added'), ['n', 'b', 'z', 'c', 'a'], 'newest created first, logging ignored; same time ties by name');
 });
 
 test('trendRange ends yesterday; all starts at the first logged day; custom is capped', () => {

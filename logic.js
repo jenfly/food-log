@@ -589,7 +589,8 @@
 
   // Foods tab order. 'used': most entries ever first, then most recently logged, then name.
   // 'recent': most recently logged first. 'name': A to Z. Never-logged foods go last, by name.
-  var FOOD_SORTS = [['used', 'Most used'], ['recent', 'Recently used'], ['name', 'Name']];
+  // 'added': newest created_at first (logging doesn't matter), ties by name.
+  var FOOD_SORTS = [['used', 'Most used'], ['recent', 'Recently used'], ['added', 'Recently added'], ['name', 'Name']];
   function sortFoods(foods, entries, mode) {
     var stat = {};
     entries.forEach(function (e) {
@@ -601,7 +602,10 @@
     var none = { n: 0, last: '' };
     return foods.slice().sort(function (a, b) {
       var sa = stat[a.id] || none, sb = stat[b.id] || none;
-      if (mode !== 'name') {
+      if (mode === 'added') {
+        var ta = Date.parse(a.created_at) || 0, tb = Date.parse(b.created_at) || 0;
+        if (ta !== tb) return tb - ta;
+      } else if (mode !== 'name') {
         if (mode !== 'recent' && sb.n !== sa.n) return sb.n - sa.n;
         if (sb.last !== sa.last) return sb.last > sa.last ? 1 : -1;
       }
