@@ -263,8 +263,9 @@ test('a v2 paste shows every unit as a row, saves them, and the unit picker offe
   await click($(`#add-list [data-id="${soup.id}"]`));
   await click($('#add-foot [data-action="basket-open"]'));
   assert.deepEqual([...$('[data-bk-unit]').options].map((o) => o.value), ['g', 'serving', 'cup', 'box']);
+  await input($('[data-bk-qty]'), '250');
   await input($('[data-bk-unit]'), 'cup', 'change');
-  await input($('[data-bk-qty]'), '1');
+  assert.equal($('[data-bk-qty]').value, '1', 'changing the unit resets the amount to 1');
   await click($('#bk-log'));
   const e = (await entries()).find((x) => x.food_id === soup.id);
   assert.deepEqual([e.qty, e.unit, Math.round(e.calories * 100) / 100, e.nutrients.protein_g], [1, 'cup', 213.33, 12]);

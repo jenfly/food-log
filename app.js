@@ -1800,7 +1800,7 @@
     else if ((t.id === 'trend-from' || t.id === 'trend-to') && t.value) { trend.custom[t.id === 'trend-from' ? 'from' : 'to'] = t.value; renderTrends(); }
     else if (t.id === 'bk-date' && t.value) { setBasket(Object.assign({}, basket, { date: t.value })); renderWhen(); }
     else if (t.id === 'bk-slot') { setBasket(Object.assign({}, basket, { slot: t.value })); renderWhen(); }
-    else if (t.dataset && t.dataset.bkUnit) { editBasketItem(t.dataset.bkUnit, { unit: t.value }); renderBasketList(); }
+    else if (t.dataset && t.dataset.bkUnit) { editBasketItem(t.dataset.bkUnit, { unit: t.value, qty: 1 }); renderBasketList(); }
     else if (t.dataset && t.dataset.cu && comboDraft) { t.previousElementSibling.textContent = t.value; editComboDraft(t.dataset.cu, { unit: t.value }); }
     else if (t.dataset && t.dataset.rfUnit && recipeDraft) {
       t.previousElementSibling.textContent = t.value;
